@@ -31,8 +31,9 @@ Los cambios de cada versión, para los usuarios, están en `CHANGELOG.md`.
 
 Antes de publicar, probar abriendo `github\Abrir Miki Tweaks.cmd`. No hacer push del script sin publicar versión: la huella de `version.json` fallaría.
 
-## Estado (25/11/2026)
+## Estado (02/12/2026)
 
+- **Versión 10.0 publicada (02/12):** el rediseño «minimal negro» (Miki lo probó: «ya lo he probado, publica todo») y la revisión de seguridad. Tests 33/33, CI en verde, canal y huella comprobados desde fuera.
 - **Versión 9.1 publicada:** 6 ajustes nuevos sacados de estudiar vídeos y otras apps. **9.0.1:** arregla la suspensión a los 10 min. **9.0:** menú de 5 entradas con pestañas, inicio guiado y estilo renovado. A Miki le gusta más así.
 - **Lo próximo:** Miki pasará la app a 5-10 amigos. Hasta tener sus comentarios, no añadir funciones nuevas.
 - **Sin probar en uso real:**
@@ -112,3 +113,4 @@ Antes de publicar, probar abriendo `github\Abrir Miki Tweaks.cmd`. No hacer push
   - Probado: sintaxis 0 errores, PSScriptAnalyzer 0 errores, tests 32/33 (falla solo la huella de version.json, que se rehace al publicar); la actualización real de la 9.1 sobre una copia (instala, guarda la anterior, rechaza huella y versión falsas, no deja nada en TEMP); el informe sale sin datos personales; capturas de Historial y Salud.
   - **Para el CHANGELOG de la 10.0:** «Más seguridad: la actualización se comprueba en memoria antes de instalarse, el botón del driver solo abre enlaces seguros y el informe de errores ya no incluye tu nombre de usuario ni el del PC».
   - Al probar, el código nuevo rechazaba un script bueno por el BOM del principio: arreglado antes de publicar nada.
+- **10.0 publicada** (Miki lo probó en su PC). CHANGELOG con el diseño y la seguridad; 33/33 tests; CI en verde en main y en v10.0; `version.json` del canal = 10.0 y la huella coincide con el script de la etiqueta; el ZIP de la web responde. Las maquetas y la especificación del diseño se quedan fuera del repo (en `.git/info/exclude`): `docs/` es la web pública.
