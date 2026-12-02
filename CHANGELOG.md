@@ -1,5 +1,19 @@
 # Cambios
 
+## 10.0
+Diseño nuevo, «minimal negro»:
+- **Negro puro con un solo color de acento** (naranja por defecto; los demás temas siguen en Ajustes), letra grande y fina y menos cajas.
+- **Pestañas arriba:** Inicio, Juegos, Windows, Limpieza, Red y Herramientas, con Ajustes en la esquina.
+- **Cada sección con su resumen a la izquierda:** cuántas mejoras quedan y un botón para aplicar las recomendadas de una vez.
+- **Ajustes en filas:** pulsa una para ver por qué se recomienda.
+- **Inicio más claro:** la puntuación en grande, los pasos a seguir y el modo activo.
+
+Más seguridad:
+- La actualización automática se descarga y se comprueba en memoria antes de instalarse.
+- El botón para descargar el driver de NVIDIA solo abre enlaces seguros (https).
+- PresentMon se acepta solo si lo firma Intel Corporation.
+- «Copiar informe» ya no incluye tu nombre de usuario ni el nombre del PC (se pega en GitHub, que es público).
+
 ## 9.1
 Ajustes nuevos, sacados de comparar con WinUtil y Win11Debloat y de vídeos que miden cada ajuste con benchmarks:
 - **Caché de sombreadores de NVIDIA a 10 GB:** si la caché se llena, el driver borra sombreadores y el juego vuelve a dar tirones en zonas por las que ya pasaste.
