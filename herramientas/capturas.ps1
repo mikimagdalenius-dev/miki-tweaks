@@ -1,9 +1,10 @@
 ﻿# Capturas de Miki Tweaks para el README y la web, sin admin y sin tocar el sistema.
 # Uso (desde la raíz del repo, en los dos idiomas):
+#   Opcional: -CapW 1000 -CapH 660 para el tamaño mínimo de la ventana.
 #   foreach ($l in 'es','en') { powershell -STA -File .\herramientas\capturas.ps1 -CapSrc .\MikiTweaks.ps1 -CapFacts .\herramientas\facts.xml -CapOut .\docs\img\$l -CapLang $l -CapKeys 'inicio,resumen,modos,Red=red,Windows=ajustes-windows' }
 # facts.xml (datos del escaneo de tu PC) se crea la primera vez y no se sube a git.
 # carga la app en modo prueba con los datos de facts.xml, la dibuja fuera de pantalla y guarda PNG.
-param([string]$CapSrc, [string]$CapFacts, [string]$CapOut, [ValidateSet('es', 'en')][string]$CapLang, [string[]]$CapKeys, [switch]$CapListKeys, [switch]$CapEnd)
+param([string]$CapSrc, [string]$CapFacts, [string]$CapOut, [ValidateSet('es', 'en')][string]$CapLang, [string[]]$CapKeys, [switch]$CapListKeys, [switch]$CapEnd, [int]$CapW = 0, [int]$CapH = 0)
 $ErrorActionPreference = 'Stop'
 $CapKeys = @($CapKeys | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 
@@ -33,6 +34,8 @@ if (-not (Test-Path $CapFacts)) {
 }
 $script:Sync = @{ Facts = (Import-Clixml $CapFacts); Error = $null }
 $window.WindowStartupLocation = 'Manual'; $window.Left = -4000; $window.Top = 0; $window.ShowActivated = $false
+# Tamaño opcional (por ejemplo el mínimo, 1000x660) para revisar que todo cabe
+if ($CapW -gt 0) { $window.Width = $CapW }; if ($CapH -gt 0) { $window.Height = $CapH }
 $window.Show(); DoEvents
 function Snap($name) {
     for ($i = 0; $i -lt 10; $i++) { DoEvents; Start-Sleep -Milliseconds 60 }
@@ -54,3 +57,5 @@ foreach ($k in $CapKeys) {
 }
 Stop-Monitor; $window.Close()
 Write-Output "Puntuación: $(Get-Score) · lateral: $($UI.SideScore.Text) · idioma: $script:Lang"
+# Las consultas en segundo plano (drivers, Windows Update) pueden mantener vivo el proceso: se sale ya, las capturas están guardadas
+[Environment]::Exit(0)

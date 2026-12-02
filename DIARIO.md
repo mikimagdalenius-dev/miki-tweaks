@@ -86,3 +86,29 @@ Antes de publicar, probar abriendo `github\Abrir Miki Tweaks.cmd`. No hacer push
   - Explorador sin adivinar el tipo de carpeta y con extensiones visibles;
   - el Modo MSI ya no se propone si la gráfica ya usa MSI (IRQ por encima de 2^31).
   Tests: 33/33. GitHub dio error 500 en el push (al reintentar entró) y en la release (se reintenta sola).
+- **Rediseño 10.0 («minimal negro»), aplicado pero SIN publicar ni hacer commit:** Miki eligió la maqueta D entre 4 (`docs/maquetas/2026-11-25/`; diseño en `docs/superpowers/specs/2026-11-25-rediseno-minimal-design.md`).
+  - Hecho:
+    - paleta negra y acento naranja `#FF6A2B`, que es el de por defecto;
+    - pestañas arriba: Limpieza y Red pasan a ser propias, y Ajustes va en la esquina;
+    - columna izquierda con el título, el número grande y «Aplicar N recomendados →» (que marca y aplica);
+    - los ajustes, en filas con línea (al pulsar se ve el motivo);
+    - el Inicio con la puntuación en grande, los pasos 01-03 y el modo en píldoras;
+    - la bienvenida y el escaneo en dos columnas;
+    - las tarjetas de ancho completo, en filas;
+    - textos en inglés.
+  - Revisado con capturas reales a 1160×780 y a 1000×660, en español y en inglés (galería de Obsidian).
+  - `herramientas/capturas.ps1`: nuevos `-CapW` y `-CapH`, y sale con `[Environment]::Exit(0)` porque las consultas en segundo plano dejaban colgado el proceso.
+  - **Falta:** que Miki la pruebe en su PC; después, commit y publicar la 10.0. Las cajas en cuadrícula (Rendimiento en vivo, Modos, Benchmark) mantienen la caja a propósito.
+
+### 02/12/2026
+- **Revisión de seguridad y limpieza** (Miki: «haz la misma revisión que en el juego de Roblox»). Sobre el 10.0 sin publicar: va con esa versión.
+  - Bien ya: la carpeta de la app protegida (solo admin escribe, porque las tareas la ejecutan como admin); actualización solo por https, con huella SHA-256, sintaxis y versión comprobadas y copia `.anterior`; PresentMon solo con firma de Intel; los perfiles solo marcan ajustes que existen; todo lo de fuera pasa por `Esc` antes de entrar en el XAML; sin claves en el repo.
+  - Arreglado:
+    - la actualización descargaba a `%TEMP%` y copiaba después: un programa sin permisos podía cambiar el archivo entre la comprobación y la copia y conseguir admin sin aviso → ahora se descarga y comprueba en memoria y se escriben esos mismos bytes;
+    - el botón del driver NVIDIA abría lo que devolviera la web de NVIDIA sin comprobar que fuera `https://`;
+    - firma de PresentMon: el firmante tiene que empezar por `CN=Intel Corporation,` (antes valía cualquier nombre que lo contuviera; comprobado con el PresentMon actual);
+    - «Copiar informe» (se pega en GitHub, que es público) quita la carpeta y el nombre de usuario y el nombre del PC.
+  - Limpieza: quitados `Chip`, `New-HwCard`, `New-NavIcon` y `$ImpactStyle` (sin uso desde el rediseño); `Get-History`/`Add-History` → `Get-ChangeHistory`/`Add-ChangeHistory` (se llamaban igual que comandos de PowerShell).
+  - Probado: sintaxis 0 errores, PSScriptAnalyzer 0 errores, tests 32/33 (falla solo la huella de version.json, que se rehace al publicar); la actualización real de la 9.1 sobre una copia (instala, guarda la anterior, rechaza huella y versión falsas, no deja nada en TEMP); el informe sale sin datos personales; capturas de Historial y Salud.
+  - **Para el CHANGELOG de la 10.0:** «Más seguridad: la actualización se comprueba en memoria antes de instalarse, el botón del driver solo abre enlaces seguros y el informe de errores ya no incluye tu nombre de usuario ni el del PC».
+  - Al probar, el código nuevo rechazaba un script bueno por el BOM del principio: arreglado antes de publicar nada.
