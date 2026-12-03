@@ -28,28 +28,23 @@ Describe 'Script' {
     }
 }
 
-Describe 'Interfaz' {
-    # WPF solo construye las plantillas al dibujar un control: un error ahí no sale al cargar la ventana, sino al usarla
-    BeforeAll {
-        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-        $l = Get-Content $script:Src -Encoding UTF8
-        $start = ($l | Select-String '^\s*<Window\b' | Select-Object -First 1).LineNumber - 1
-        $end = $start + ($l[$start..($start + 400)] | Select-String "^'@" | Select-Object -First 1).LineNumber - 1
-        $script:Win = [Windows.Markup.XamlReader]::Parse(($l[$start..($end - 1)] -join "`n"))
-        $script:Styles = @($script:Win.Resources.Keys | ForEach-Object { $script:Win.Resources[$_] } | Where-Object { $_ -is [Windows.Style] -and $_.TargetType -and -not $_.TargetType.IsAbstract })
+Describe 'Interfaz web' {
+    It 'la interfaz empaquetada en el script está al día con la carpeta ui' {
+        & (Join-Path $PSScriptRoot '..\herramientas\empaquetar-ui.ps1') -Comprobar | Should -BeTrue -Because 'hay que ejecutar herramientas\empaquetar-ui.ps1 después de cambiar ui/'
     }
-    AfterAll { if ($script:Win) { $script:Win.Close() } }
-
-    It 'la ventana principal tiene estilos' {
-        $script:Styles.Count | Should -BeGreaterThan 0
+    It 'las DLL de lib tienen la huella fijada en el script' {
+        $src = Get-Content $script:Src -Raw
+        foreach ($f in Get-ChildItem (Join-Path $PSScriptRoot '..\lib') -Filter *.dll) { $src | Should -Match (Get-FileHash $f.FullName -Algorithm SHA256).Hash -Because "$($f.Name) tiene que coincidir con su huella en el script" }
     }
-    It 'todas las plantillas de estilo se construyen sin error' {
-        foreach ($s in $script:Styles) {
-            $c = [Activator]::CreateInstance($s.TargetType); $c.Style = $s
-            if ($c -is [Windows.Controls.Primitives.ScrollBar]) { $c.Orientation = 'Vertical'; $c.Maximum = 100; $c.ViewportSize = 20 }
-            $g = New-Object Windows.Controls.Grid; [void]$g.Children.Add($c)
-            { $g.Measure([Windows.Size]::new(300, 300)); $g.Arrange([Windows.Rect]::new(0, 0, 300, 300)); $g.UpdateLayout() } | Should -Not -Throw -Because "el estilo $($s.TargetType.Name) tiene que poder dibujarse"
-        }
+    It 'la página solo carga archivos de la propia app' {
+        $html = Get-Content (Join-Path $PSScriptRoot '..\ui\index.html') -Raw
+        $html | Should -Not -Match '(src|href)="(https?:)?//'
+        $html | Should -Match 'Content-Security-Policy'
+    }
+    It 'ya no queda la interfaz WPF' {
+        $src = Get-Content $script:Src -Raw
+        $src | Should -Not -Match '\[xml\]\$xaml'
+        $src | Should -Not -Match '\$UI\.'
     }
 }
 

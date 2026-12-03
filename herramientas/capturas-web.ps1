@@ -2,7 +2,7 @@
 # Uso (desde la raíz del repo):
 #   powershell -STA -File .\herramientas\capturas-web.ps1 -Out <carpeta> [-Lang es|en] [-Steps 'wait:1500;shot:bienvenida;facts;wait:2500;shot:inicio']
 # Pasos: wait:<ms> · shot:<nombre> · facts (carga herramientas\facts.xml como si acabara el escaneo) · goto:<sección> · js:<código> · size:<ancho>x<alto>
-param([string]$Out, [ValidateSet('es', 'en')][string]$Lang = 'es', [switch]$Qa, [switch]$Bench, [string]$Steps = 'wait:1800;shot:bienvenida;facts;wait:2600;shot:inicio;goto:Windows;wait:1600;shot:windows')
+param([string]$Out, [ValidateSet('es', 'en')][string]$Lang = 'es', [switch]$Qa, [switch]$Bench, [switch]$Empaquetada, [string]$Steps = 'wait:1800;shot:bienvenida;facts;wait:2600;shot:inicio;goto:Windows;wait:1600;shot:windows')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $facts = Join-Path $PSScriptRoot 'facts.xml'
@@ -27,7 +27,8 @@ if ($Bench) {
 }
 $env:LOCALAPPDATA = $iso
 $env:COMPUTERNAME = 'MI-PC'
-$env:FT_TEST = '1'; $env:MT_WEB = '1'; $env:MT_REPO = $repo
+$env:FT_TEST = '1'
+if (-not $Empaquetada) { $env:MT_REPO = $repo }   # -Empaquetada: como la app instalada (ui sacada del script y DLL de lib o de NuGet)
 $env:MT_CAP_FACTS = $facts; $env:MT_CAP_STEPS = $Steps
 
 $code = [IO.File]::ReadAllText((Join-Path $repo 'MikiTweaks.ps1'))

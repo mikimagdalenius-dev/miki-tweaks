@@ -6,7 +6,7 @@ Optimiza cualquier PC con Windows 10 u 11 para juegos competitivos
 Rocket League, Marvel Rivals, Dota 2, PUBG).
 
 USARLA EN OTRO PC (desde un pen USB)
-1. Copia esta carpeta entera al pen.
+1. Copia esta carpeta entera al pen (con la carpeta lib, que es de Microsoft).
 2. En el PC nuevo, abre el pen y haz doble clic en "Abrir Miki Tweaks.cmd".
 3. Acepta el aviso de administrador.
 4. La app se instala sola en ese PC y crea su acceso directo en el escritorio

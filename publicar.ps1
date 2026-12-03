@@ -41,6 +41,9 @@ if ([version]$Version -le [version]$actual -and $Version -ne $actual) { Falla "L
 $txt = ([regex]"(?m)^(\`$AppVersion\s*=\s*)'[^']+'").Replace($txt, "`${1}'$Version'", 1)
 [IO.File]::WriteAllText($script, $txt, (New-Object Text.UTF8Encoding($true)))   # con BOM: PowerShell 5.1 lo necesita para los acentos
 
+Paso 'Interfaz dentro del script'
+& (Join-Path $repo 'herramientas\empaquetar-ui.ps1')
+
 Paso 'Sintaxis'
 $e = $null; [void][Management.Automation.Language.Parser]::ParseFile($script, [ref]$null, [ref]$e)
 if ($e.Count) { $e | Select-Object -First 5 | ForEach-Object { Write-Host "  línea $($_.Extent.StartLineNumber): $($_.Message)" }; Falla "$($e.Count) errores de sintaxis" }
@@ -63,6 +66,9 @@ if ($r.FailedCount -or -not $r.PassedCount) { Falla "$($r.FailedCount) tests fal
 
 Paso 'Carpeta y ZIP'
 Copy-Item $script (Join-Path $dist 'MikiTweaks.ps1') -Force
+foreach ($f in 'Abrir Miki Tweaks.cmd', 'LEEME.txt', 'juegos.json.ejemplo') { Copy-Item (Join-Path $repo $f) (Join-Path $dist $f) -Force }
+# DLL de WebView2 (firmadas por Microsoft): la app las comprueba con su huella antes de usarlas
+New-Item -ItemType Directory -Force (Join-Path $dist 'lib') | Out-Null; Copy-Item (Join-Path $repo 'lib\*.dll') (Join-Path $dist 'lib') -Force
 Compress-Archive -Path $dist -DestinationPath $zip -Force
 Write-Host "  $zip ($([math]::Round((Get-Item $zip).Length / 1KB)) KB)"
 
