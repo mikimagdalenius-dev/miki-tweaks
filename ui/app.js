@@ -61,13 +61,13 @@ function odometer(digits, sm) {
   wrap.set = (n, tail) => {
     n = Math.max(0, Math.round(n)); of.textContent = tail || "";
     const s = String(n).padStart(digits, "0").slice(-digits);
-    const h = parseFloat(getComputedStyle(wrap).getPropertyValue("--h")) || (sm ? 150 : 250);
+    wrap.classList.toggle("d3", String(n).length >= 3);
     cols.forEach((o, i) => {
       const d = +s[i];
       // siempre hacia delante: si baja, da la vuelta por la tercera tira
       let target = 10 + d; if (target < o.pos) target = 20 + d;
-      if (o.pos >= 20) { o.c.style.transition = "none"; o.pos -= 10; o.c.style.transform = `translateY(${-o.pos * h}px)`; void o.c.offsetWidth; o.c.style.transition = ""; target = (target >= 20 ? target - 10 : target); if (target < o.pos) target += 10; }
-      o.pos = target; o.c.style.transform = `translateY(${-target * h}px)`;
+      if (o.pos >= 20) { o.c.style.transition = "none"; o.pos -= 10; o.c.style.transform = `translateY(calc(${-o.pos} * var(--h)))`; void o.c.offsetWidth; o.c.style.transition = ""; target = (target >= 20 ? target - 10 : target); if (target < o.pos) target += 10; }
+      o.pos = target; o.c.style.transform = `translateY(calc(${-target} * var(--h)))`; // en --h: sigue bien al cambiar el tamaño de la ventana
       // los ceros a la izquierda no se ven
       o.dig.style.display = (i < digits - 1 && s.slice(0, i + 1).replace(/0/g, "") === "") ? "none" : "";
     });
