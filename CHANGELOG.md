@@ -1,5 +1,13 @@
 # Cambios
 
+## 11.0.1
+Arreglos de la interfaz nueva:
+- **La cinta de abajo ya no corre a toda velocidad** si tienes las animaciones de Windows apagadas (por ejemplo, con «Sin animaciones de ventanas»): ahora se queda quieta y se lee.
+- **El 100 de la puntuación ya no sale cortado**, y el número se recoloca bien al cambiar el tamaño de la ventana.
+- **Modos:** el título de cada tarjeta salía enorme y metido en una caja oscura.
+- **Benchmark:** las cifras de latencia y tirones ya no se salen de su casilla.
+- La fecha del driver nuevo de NVIDIA sale como el resto (01/12/2026) en vez de en inglés.
+
 ## 11.0
 Interfaz completamente nueva, con animaciones:
 - **Diseño «cinético» en azul hielo sobre grafito:** la puntuación rueda como un cuentakilómetros, las secciones entran con movimiento y abajo corre una cinta con datos en vivo (procesador, gráfica, temperatura, RAM, pantalla).
