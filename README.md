@@ -32,7 +32,7 @@
 3. Abre **«Abrir Miki Tweaks.cmd»** y acepta el aviso de administrador.
 4. Si aparece «Windows protegió tu PC», pulsa **Más información → Ejecutar de todas formas**. Sale porque la app todavía no está firmada digitalmente.
 
-La primera vez se instala sola y crea su acceso directo. Requisitos: Windows 10 (22H2) u 11 y PowerShell 5.1 (viene con Windows).
+La primera vez se instala sola y crea su acceso directo. Requisitos: Windows 10 (22H2) u 11, PowerShell 5.1 y Microsoft Edge WebView2 (los tres vienen con Windows 11; si en Windows 10 falta WebView2, la app te lleva a la descarga oficial).
 
 ## Capturas
 
