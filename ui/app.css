@@ -186,7 +186,7 @@ h2.gap{margin-top:30px}
 .ovicon svg{width:44px;height:44px;stroke:var(--ok);fill:none;stroke-width:2;stroke-dasharray:60;stroke-dashoffset:60;animation:draw .6s var(--ease) forwards}
 .ovicon.warn svg{stroke:var(--warn)}
 @keyframes draw{to{stroke-dashoffset:0}}
-.ovbox h3{font-weight:700;font-stretch:115%;font-size:32px;letter-spacing:-.02em}
+.ovbox h2{font-weight:700;font-stretch:115%;font-size:32px;letter-spacing:-.02em;text-transform:none;color:var(--tx);margin:0}
 .ovbox>p{color:var(--mu);font-size:14px;margin-top:8px;line-height:1.5}
 .ovlog{margin-top:20px;max-height:220px;overflow:auto;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;color:#A9B5B9;line-height:1.8;border-top:1px solid var(--line);padding-top:12px}
 .ovlog div{animation:rin .4s var(--ease) both}
