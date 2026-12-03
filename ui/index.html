@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' data:">
+<title>Miki Tweaks</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="win" id="win">
+  <div class="dots" id="dots"></div><div class="spot" id="spot"></div>
+
+  <header id="bar">
+    <div class="logo" data-drag>MIKI<b>.</b>TWEAKS</div>
+    <nav id="nav"></nav>
+    <div class="drag" data-drag></div>
+    <div class="right">
+      <div class="chip hide" id="modeChip"><i></i><span id="modeChipText"></span></div>
+      <span class="pc" id="pc" data-drag></span>
+      <nav id="navRight"></nav>
+      <div class="wc">
+        <button data-cmd="min" aria-label="Minimizar"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></button>
+        <button data-cmd="max" aria-label="Maximizar"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></button>
+        <button data-cmd="close" class="x" aria-label="Cerrar"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bienvenida -->
+  <section class="view" id="vWelcome">
+    <div class="wl">
+      <h1 class="big"><span class="mask"><span data-t>Tu PC,</span></span><span class="mask"><span style="animation-delay:.08s" data-t>a tope.</span></span></h1>
+      <p class="lead fade" style="animation-delay:.35s" data-t>Escanea tu PC y te propongo solo los ajustes que tienen sentido en tu equipo. Todo se puede deshacer.</p>
+      <button class="go fade" style="animation-delay:.45s" id="btnScan"><span data-t>Escanear mi PC</span><span class="ar">→</span></button>
+      <div class="muted fade" style="animation-delay:.55s" id="welcomeProfile"></div>
+    </div>
+    <div class="wr">
+      <h2 data-t>Juegos compatibles</h2>
+      <div class="gamelist fade" id="welcomeGames" style="animation-delay:.3s"></div>
+      <h2 style="margin-top:30px" data-t>Modo</h2>
+      <div class="modes" id="welcomeModes"></div>
+      <div class="mdesc"><span id="welcomeModeDesc"></span></div>
+    </div>
+  </section>
+
+  <!-- Escaneo -->
+  <section class="view" id="vScan">
+    <div class="wl">
+      <div class="scanpct"><span id="scanPct">0</span><small>%</small></div>
+      <div class="scanbar"><i id="scanBar"></i></div>
+      <div class="muted" id="scanStep" data-t>Preparando...</div>
+    </div>
+    <div class="wr"><div class="steps" id="scanSteps"></div></div>
+  </section>
+
+  <!-- Resultados -->
+  <section class="view" id="vResults">
+    <aside class="left" id="left"></aside>
+    <main class="main" id="main"></main>
+  </section>
+
+  <footer class="tick" id="tick">
+    <div class="pend"><i id="pendDot"></i><span id="pendText"></span></div>
+    <div class="marq"><div id="mq"></div></div>
+    <div class="act"><button class="ds" id="btnDiscard" data-t>Descartar</button><button class="ap" id="btnApply" data-t>Aplicar cambios</button></div>
+  </footer>
+
+  <!-- Aplicando / modo -->
+  <div class="ov" id="ov">
+    <div class="ovbox">
+      <div class="ovicon" id="ovIcon"><i class="spin"></i></div>
+      <h3 id="ovTitle"></h3>
+      <p id="ovSub"></p>
+      <div class="ovlog" id="ovLog"></div>
+      <div class="ovbtns" id="ovBtns">
+        <button class="ghost" id="btnLater" data-t>Listo</button>
+        <button class="go small" id="btnReboot"><span data-t>Reiniciar ahora</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="wipe" id="wipe"><b id="wipeText"></b></div>
+  <div class="toast" id="toast"><i id="toastDot"></i><span id="toastText"></span></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
