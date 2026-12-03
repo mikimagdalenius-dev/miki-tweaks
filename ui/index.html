@@ -32,7 +32,7 @@
       <h1 class="big"><span class="mask"><span data-t>Tu PC,</span></span><span class="mask"><span style="animation-delay:.08s" data-t>a tope.</span></span></h1>
       <p class="lead fade" style="animation-delay:.35s" data-t>Escanea tu PC y te propongo solo los ajustes que tienen sentido en tu equipo. Todo se puede deshacer.</p>
       <button class="go fade" style="animation-delay:.45s" id="btnScan"><span data-t>Escanear mi PC</span><span class="ar">→</span></button>
-      <div class="muted fade" style="animation-delay:.55s" id="welcomeProfile"></div>
+      <div class="muted fade wprof" style="animation-delay:.55s"><span id="welcomeProfile"></span><button class="lnk" id="btnProfile" data-t>Cambiar perfil</button></div>
     </div>
     <div class="wr">
       <h2 data-t>Juegos compatibles</h2>
@@ -41,6 +41,18 @@
       <div class="modes" id="welcomeModes"></div>
       <div class="mdesc"><span id="welcomeModeDesc"></span></div>
     </div>
+  </section>
+
+  <!-- Asistente del perfil -->
+  <section class="view" id="vSetup">
+    <div class="wl">
+      <div class="skick"><span id="setupKick"></span><b id="setupStep"></b></div>
+      <div class="sbar"><i id="setupBar"></i></div>
+      <h1 class="sq" id="setupQ"></h1>
+      <p class="lead" id="setupD"></p>
+      <div class="snav"><button class="ghost" id="setupBack"></button><span class="muted" id="setupHint"></span><button class="go" id="setupNext"><span></span><span class="ar">→</span></button></div>
+    </div>
+    <div class="wr" id="setupR"></div>
   </section>
 
   <!-- Escaneo -->

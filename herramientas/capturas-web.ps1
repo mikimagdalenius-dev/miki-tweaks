@@ -35,6 +35,14 @@ $code = $code.Replace('if (-not $Check -and -not ([Security.Principal.WindowsPri
 $code = $code.Replace("(Join-Path ([Environment]::GetFolderPath('Desktop')) 'Miki Tweaks - errores.txt')", "(Join-Path `$DataDir 'errores-escritorio.txt')")
 $tmp = Join-Path $iso 'app.ps1'; [IO.File]::WriteAllText($tmp, $code, (New-Object Text.UTF8Encoding($true)))
 . $tmp
+# Las pruebas no cambian de verdad el modo, el plan de energía ni las tareas programadas: solo lo anotan en la carpeta aislada
+function Invoke-Mode($id) { $st = Get-ModeState; $st.current = $id; Save-ModeState $st; Write-ModeLog "(prueba) modo $id" }
+function Set-AutoMode($on) { Write-ModeLog "(prueba) cambio automático: $on" }
+function Set-GameWatch($on) { Write-ModeLog "(prueba) Modo Juego automático: $on" }
+if ($Lang -eq 'en') {
+    # Apunta los textos que se quedan sin traducir (MikiTweaks\sin-traducir.txt)
+    function Tr([string]$s) { $r = if ('MtI18n' -as [type]) { [MtI18n]::T($s) } else { $s }; if ($r -ceq $s -and $s -match '[a-záéíóúñ]{3}') { Add-Content (Join-Path $DataDir 'sin-traducir.txt') $s -Encoding UTF8 }; $r }
+}
 if ($Qa) {
     # Ajuste falso recomendado y sin aplicar: solo escribe en HKCU\Software\MikiTweaks-QA (para probar aplicar y deshacer)
     $script:QaOrigCatalog = ${function:Build-Catalog}

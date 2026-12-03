@@ -258,7 +258,7 @@ function renderCategory(M, key) {
 // ---------- paneles (Modos, Ajustes, Historial, Registro, Caché, Actualizaciones) ----------
 // PowerShell manda la lista de bloques; aquí solo se pintan. Los botones devuelven {cmd:"act", key, a, v}.
 S.panels = {};
-const act = (key, a, v) => send({ cmd: "act", key, a, v });
+const act = (key, a, v) => key === "setup" ? setupAct(a, v) : send({ cmd: "act", key, a, v });
 function renderPanel(M, key) {
   const p = S.panels[key];
   if (!p) return;   // ya se ha pedido: llega enseguida
@@ -518,6 +518,38 @@ function renderWelcome(w) {
   $("welcomeModeDesc").textContent = w.modes.desc;
 }
 $("btnScan").onclick = () => send({ cmd: "scan" });
+$("btnProfile").onclick = () => send({ cmd: "setup", a: "open" });
+// ---------- asistente del perfil ----------
+const setupAct = (a, v) => send({ cmd: "setup", a, v });
+$("setupBack").onclick = () => setupAct("back"); $("setupNext").onclick = () => setupAct("next");
+function renderSetup(m) {
+  const fresh = !$("vSetup").classList.contains("on") || S.setupStep !== m.step || S.setupTotal !== m.total;
+  S.setupStep = m.step; S.setupTotal = m.total;
+  showView("vSetup"); $("vSetup").classList.toggle("still", !fresh);
+  $("setupKick").textContent = m.kicker; $("setupStep").textContent = `${m.step} / ${m.total}`;
+  $("setupBar").style.width = (100 * m.step / m.total) + "%";
+  $("setupQ").innerHTML = `<span class="mask"><span>${esc(m.q)}</span></span>`; $("setupD").textContent = m.d;
+  $("setupBack").textContent = m.back; $("setupNext").querySelector("span").textContent = m.next;
+  $("setupNext").disabled = !!m.nextOff; $("setupHint").textContent = m.hint || "";
+  const R = $("setupR"); R.innerHTML = "";
+  if (m.opts.length) {
+    const g = el("div", "sopts" + (m.opts.length > 3 ? " two" : ""));
+    m.opts.forEach((o, i) => {
+      const c = el("button", "sopt" + (o.on ? " on" : ""), `<i>${m.multi ? '<svg viewBox="0 0 12 12"><path d="M2.5 6.2l2.3 2.3 4.7-5"/></svg>' : ""}</i><div><b>${esc(o.t)}${o.badge ? `<em>${esc(o.badge)}</em>` : ""}</b><small>${esc(o.d)}</small></div>`);
+      c.setAttribute("aria-pressed", !!o.on); if (m.multi) c.classList.add("multi");
+      c.style.animationDelay = (0.08 + i * 0.05) + "s"; c.onclick = () => setupAct("pick", o.v); g.appendChild(c);
+    });
+    R.appendChild(g);
+  }
+  if (m.sum) {
+    const s = m.sum;
+    R.appendChild(el("h2", null, esc(s.lModes)));
+    R.appendChild(el("div", "chips", s.modes.map(x => `<span>${esc(x)}</span>`).join("")));
+    if (s.notes.length) { R.appendChild(el("h2", "gap", esc(s.lNotes))); R.appendChild(el("div", "pl", s.notes.map(x => `<div><i></i><span>${esc(x)}</span></div>`).join(""))); }
+    R.appendChild(el("h2", "gap", esc(s.lAuto)));
+    s.rows.forEach((r, i) => R.appendChild(panelRow("setup", { t: r.t, d: r.d, c: [{ k: "tg", a: "tg", on: r.on, v: r.a }] }, 0.1 + i * 0.04)));
+  }
+}
 let scanShown = 0;
 function scanProgress(m) {
   showView("vScan");
@@ -565,6 +597,9 @@ host && host.addEventListener("message", e => {
       if (S.panels.registro && S.panels.registro.blocks[0]) { const b = S.panels.registro.blocks[0], ts = new Date().toTimeString().slice(0, 8); b.txt = (/^\[/.test(b.txt || "") ? b.txt + "\n" : "") + "[" + ts + "] " + m.line; const L = $("logbox"); if (L && S.cur === "registro") { L.textContent = b.txt; $("main").scrollTop = $("main").scrollHeight; } }
       break;
     case "panel": onPanel(m); break;
+    case "setup": renderSetup(m); break;
+    case "askClose": ask(m.text).then(ok => { if (ok) send({ cmd: "close", force: true }); }); break;
+    case "welcome": renderWelcome(m.welcome); showView("vWelcome"); break;
     case "mon": monUpdate(m); break;
     case "set": { const x = $("c-" + m.id); if (x) x.textContent = m.t; } break;
     case "next": if (S.home) { S.home.next = m.next; if (S.cur === "resumen") { $("main").classList.add("still"); renderMain(); } } break;

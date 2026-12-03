@@ -297,3 +297,34 @@ h2.gap{margin-top:30px}
 .top div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);color:#CFD8DB}
 .top b{color:var(--or);font-weight:600;font-variant-numeric:tabular-nums}
 .ovicon svg{stroke-linecap:round}
+
+/* asistente del perfil */
+.wprof{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.lnk{border:0;background:none;color:var(--or);font:500 13px Archivo;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--or) 40%,transparent)}
+.lnk:hover{text-decoration-color:var(--or)}
+.skick{display:flex;justify-content:space-between;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mu)}
+.skick b{font-weight:500;color:var(--tx);font-variant-numeric:tabular-nums}
+.sbar{height:2px;background:var(--line);margin:12px 0 44px;position:relative}
+.sbar i{position:absolute;inset:0 auto 0 0;background:var(--or);transition:width .6s var(--ease)}
+.sq{font-weight:800;font-stretch:125%;font-size:46px;line-height:1;letter-spacing:-.03em}
+.sq .mask{display:block}
+.snav{margin-top:auto;display:flex;align-items:center;gap:14px}
+.snav .muted{flex:1;text-align:right;font-size:12.5px}
+.snav .go:disabled{opacity:.35;cursor:default}
+.sopts{display:grid;gap:10px}
+.sopts.two{grid-template-columns:1fr 1fr}
+.sopt{display:flex;gap:14px;align-items:flex-start;text-align:left;border:1px solid var(--line2);background:#0D1012;color:var(--tx);border-radius:14px;padding:18px 18px 16px;cursor:pointer;font:inherit;transition:border-color .2s,background .2s;animation:rin .55s var(--ease) both}
+.sopt:hover{background:#12171A}
+.sopt.on{border-color:var(--or);background:color-mix(in srgb,var(--or) 7%,#0D1012)}
+.sopt i{flex:none;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line2);margin-top:2px;display:grid;place-items:center;transition:all .2s}
+.sopt.multi i{border-radius:5px}
+.sopt.on i{border-color:var(--or);background:var(--or)}
+.sopt:not(.multi).on i{background:none;box-shadow:inset 0 0 0 4px var(--bg);background:var(--or)}
+.sopt i svg{width:11px;height:11px;fill:none;stroke:#061014;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.sopt.on i svg{opacity:1}
+.sopt b{display:block;font-size:15px;font-weight:600}
+.sopt b em{font-style:normal;font-size:11px;font-weight:600;color:var(--or);border:1px solid color-mix(in srgb,var(--or) 40%,transparent);border-radius:999px;padding:1px 8px;margin-left:8px;vertical-align:1px}
+.sopt small{display:block;font-size:12.5px;color:var(--mu);margin-top:4px;line-height:1.45}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+.chips span{border:1px solid var(--line2);border-radius:999px;padding:6px 14px;font-size:13px}
+#vSetup.still .sopt,#vSetup.still .mask>span,#vSetup.still .pr{animation:none}
