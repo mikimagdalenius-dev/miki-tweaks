@@ -1,5 +1,8 @@
 # Cambios
 
+## 11.0.2
+- **Logo nuevo** a juego con la interfaz: una «M.» con el punto azul hielo sobre grafito, como el nombre de arriba a la izquierda. Sale en el icono del escritorio, la barra de tareas, la bandeja y la web.
+
 ## 11.0.1
 Arreglos de la interfaz nueva:
 - **La cinta de abajo ya no corre a toda velocidad** si tienes las animaciones de Windows apagadas (por ejemplo, con «Sin animaciones de ventanas»): ahora se queda quieta y se lee.
