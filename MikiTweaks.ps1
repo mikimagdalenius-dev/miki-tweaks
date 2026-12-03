@@ -6108,7 +6108,7 @@ function Invoke-WebCmd($m) {
         'listo' {
             $dict = @{}
             if ($script:Lang -eq 'en') { foreach ($s in @($m.strings)) { $tr = Tr "$s"; if ($tr -ne "$s") { $dict["$s"] = $tr } } }
-            $accent = if ($env:MT_ACCENT) { $env:MT_ACCENT } else { '#3DD8FF' }
+            $accent = if ($env:MT_ACCENT) { $env:MT_ACCENT } else { Get-WebAccent }
             Send-Web ([ordered]@{ type = 'hola'; pc = $env:COMPUTERNAME; lang = $script:Lang; dict = $dict; accent = $accent; chip = (Get-WebChip)
                 welcome = @{ games = @($GameDefs | ForEach-Object { $_.Name }); profile = (Get-ProfileText (Get-UseProfile)); modes = (Get-WebModes) } })
             if ($script:Tweaks.Count -and $script:Facts) { Send-WebState 'resumen' }
@@ -6132,9 +6132,882 @@ function Invoke-WebCmd($m) {
         }
         'mode' { Invoke-WebMode "$($m.id)" }
         'reboot' { Log 'Reiniciando el PC...'; if ($env:FT_TEST -ne '1') { Start-Process shutdown.exe -ArgumentList '/r /t 5 /c "Miki Tweaks: reiniciando para aplicar los cambios"' -WindowStyle Hidden }; $script:WebWin.Close() }
-        'nav' { $script:WebCur = "$($m.key)" }
+        'nav' {
+            $script:WebCur = "$($m.key)"
+            if ($script:WebCur -eq 'monitor') { Start-Monitor } else { Stop-Monitor }
+            if ($script:WebCur -ne 'perifericos' -and $script:WebPoll.Busy) { Stop-PollTest }
+        }
+        'panel' { Send-WebPanel "$($m.key)" }
+        'act' { Invoke-WebAct "$($m.key)" "$($m.a)" $m.v }
         'log' { Write-CrashLog "$($m.msg)" 'web: página' }
     }
+}
+
+# ---------- Paneles (Modos, Ajustes, Historial, Registro, Caché, Actualizaciones) ----------
+# Cada panel es una lista de bloques sencillos que la página sabe pintar:
+#   h (título) · row (título, texto, estado, lista, casillas y controles) · note · mode (tarjeta de modo) · log
+# Controles: btn, tg (interruptor), seg (elegir uno), sw (colores), size (texto a la derecha).
+# La página solo devuelve {cmd:'act', key, a, v}: el nombre de la acción y, como mucho, un id que aquí se busca.
+$WebTrKeys = @('t', 'd', 'st', 'l', 'sub')
+function ConvertTo-WebTr($o) {
+    if ($o -is [System.Collections.IDictionary]) {
+        foreach ($k in @($o.Keys)) {
+            $v = $o[$k]
+            if ($v -is [string]) { if ($WebTrKeys -contains $k) { $o[$k] = Tr $v } }
+            elseif ($k -in 'items', 'ps', 'cols', 'c' -and $null -ne $v) { $o[$k] = @(foreach ($x in @($v)) { if ($x -is [string]) { Tr $x } else { ConvertTo-WebTr $x } }) }
+            elseif ($v -is [System.Collections.IDictionary] -or $v -is [array]) { $o[$k] = ConvertTo-WebTr $v }
+        }
+        return $o
+    }
+    if ($o -is [array]) { return , @(foreach ($x in $o) { ConvertTo-WebTr $x }) }
+    return $o
+}
+function WBtn($a, $t, [switch]$P, [switch]$Off, $v, $ask) {
+    $b = @{ k = 'btn'; a = $a; t = "$t" }
+    if ($P) { $b.p = $true }; if ($Off) { $b.off = $true }; if ($null -ne $v) { $b.v = "$v" }; if ($ask) { $b.ask = (Tr $ask) }
+    $b
+}
+function WTg($a, [bool]$on, [switch]$Off, $v) { $x = @{ k = 'tg'; a = $a; on = $on }; if ($Off) { $x.off = $true }; if ($null -ne $v) { $x.v = "$v" }; $x }
+function WRow($t, $d, $c = @(), $more = @{}) { $r = @{ k = 'row'; t = "$t"; d = "$d"; c = @($c | Where-Object { $_ }) }; foreach ($k in $more.Keys) { $r[$k] = $more[$k] }; $r }
+function WH($t) { @{ k = 'h'; t = $t } }
+function WNote($t) { @{ k = 'note'; t = $t } }
+
+function Get-WebPanel($key) {
+    switch ($key) {
+        'modos' { Get-WebModesPanel }
+        'ajustes' { Get-WebSettingsPanel }
+        'historial' { Get-WebHistoryPanel }
+        'registro' { @{ blocks = @(@{ k = 'log'; txt = $(if ($script:LogLines.Count) { $script:LogLines -join "`n" } else { Tr 'Aún no hay actividad en esta sesión.' }) }) } }
+        'cache' { Get-WebCachePanel }
+        'actualizaciones' { Get-WebUpdatesPanel }
+        'monitor' { Get-WebMonitorPanel }
+        'perifericos' { Get-WebPeripheralsPanel }
+        'salud' { Get-WebHealthPanel }
+        'benchmark' { Get-WebBenchPanel }
+        'nettools' { Get-WebNetToolsPanel }
+        default { $null }
+    }
+}
+function Send-WebPanel($key) {
+    $p = $null
+    try { $p = Get-WebPanel $key } catch { Write-CrashLog $_ "web: panel $key" }
+    if (-not $p) { Send-Web @{ type = 'panel'; key = $key; none = $true }; return }
+    $p = ConvertTo-WebTr $p
+    Send-Web ([ordered]@{ type = 'panel'; key = $key; hero = $p.hero; blocks = @($p.blocks) })
+}
+
+# ---- Modos ----
+function Get-WebModesPanel {
+    $cur = (Get-ModeState).current; $prof = Get-UseProfile; $gamer = Test-Gamer $prof
+    $b = New-Object System.Collections.Generic.List[object]
+    foreach ($id in $ModeOrder) { $m = $ModeDefs[$id]; $b.Add(@{ k = 'mode'; id = $id; t = $m.Name; d = $m.Desc; items = @($m.Items); on = ($id -eq $cur) }) }
+    $b.Add((WH 'Automático'))
+    if (-not $prof -or $prof.Type -eq 'portatil' -or (Test-AutoMode)) {
+        $b.Add((WRow 'Cambio automático' 'Al desenchufar el cargador pasa a Ahorro de batería y, al volver a enchufarlo, recupera el modo que tenías. También mantiene tu modo después de reiniciar.' @(WTg 'auto' (Test-AutoMode))))
+    }
+    if ($gamer -or (Test-GameWatch)) {
+        $b.Add((WRow 'Modo Juego automático al abrir un juego' 'En cuanto abres uno de tus juegos se activa el Modo Juego, y al cerrarlo vuelve solo al modo que tenías. Funciona en segundo plano con un consumo mínimo.' @(WTg 'watch' (Test-GameWatch))))
+    }
+    if ($gamer) {
+        $sel = @(Get-Setting 'closeOnGame' @()); $openNow = @(); $opts = @()
+        foreach ($k in $CloseApps.Keys) {
+            $procs = @(Get-Process -Name $k -ErrorAction SilentlyContinue)
+            $mb = [math]::Round((($procs | Measure-Object WorkingSet64 -Sum).Sum) / 1MB)
+            if ($procs.Count) { $openNow += "$($CloseApps[$k]) ($(if ($mb -ge 1024) { '{0:0.0} GB' -f ($mb / 1024) } else { "$mb MB" }))" }
+            $o = @{ v = $k; t = "$($CloseApps[$k])"; on = ($sel -contains $k) }; if ($procs.Count) { $o.l = 'abierto' }
+            $opts += $o
+        }
+        $b.Add((WH 'Al activar el Modo Juego'))
+        $b.Add((WRow 'Cerrar programas al activar el Modo Juego' 'Marca los que quieres que se cierren solos para liberar procesador, memoria y red. Los navegadores se cierran como si lo hicieras tú y recuperan sus pestañas al abrirlos.' @(WBtn 'closeNow' 'Cerrar ahora') @{
+            chk = @{ a = 'closeApp'; o = $opts }; st = $(if ($openNow.Count) { "Abiertos ahora: $($openNow -join '  ·  ')" } else { 'Ahora mismo no hay ninguno abierto.' }) }))
+        $b.Add((WRow 'Pausar descargas mientras juegas' 'Al activar el Modo Juego se pausan Windows Update, la optimización de distribución y OneDrive para que no te quiten ancho de banda ni provoquen picos de ping. Vuelven solas al cambiar de modo o al cerrar el juego. Steam y Epic ya pausan sus descargas durante las partidas.' @(WTg 'pauseDl' ([bool](Get-Setting 'pauseDownloads' $true)))))
+    }
+    $b.Add((WNote 'Medal, el Bluetooth, el Modo Juego de Windows y los ajustes de las demás secciones no cambian con los modos. Tus planes de energía no se modifican: el modo solo elige cuál está activo.'))
+    $heroTxt = if ($cur -and $ModeDefs.ContainsKey($cur)) { $ModeDefs[$cur].Short } else { '—' }
+    @{ hero = @{ txt = (Tr $heroTxt); l = 'Modo activo'; sub = (Get-ProfileText $prof) }; blocks = $b.ToArray() }
+}
+
+# ---- Ajustes ----
+$WebAccents = [ordered]@{ 'Hielo' = '#3DD8FF' }; foreach ($k in $AccentThemes.Keys) { $WebAccents[$k] = $AccentThemes[$k][0] }
+function Get-WebAccent { $n = "$(Get-Setting 'accent' 'Hielo')"; if ($WebAccents.Contains($n)) { $WebAccents[$n] } else { $WebAccents['Hielo'] } }
+function Get-WebUndoAll { @($script:Tweaks | Where-Object { $_.HasBackup -and $_.Applied -and $_.Id -notlike 'app_*' }) }
+function Get-WebUpdateState {
+    $i = $script:UpdateInfo
+    if ($script:UpdateReady) { return @{ st = "✓ Miki Tweaks $script:UpdateReady instalada. Se usará la próxima vez que abras la app."; tone = 'ok'; go = 'Reiniciar ahora' } }
+    if ($script:UpdateBusy) { return @{ st = "Descargando Miki Tweaks $($i.Version)..." } }
+    if ($script:WebUpdChecking) { return @{ st = 'Buscando...' } }
+    if (-not $i) { return @{ st = 'Se actualiza sola: al abrir la app busca la versión nueva y la instala en segundo plano.' } }
+    if ($i.Error) { return @{ st = "No se pudo comprobar: $($i.Error)"; tone = 'warn' } }
+    if ($i.Newer) { return @{ st = "Hay una versión nueva: $($i.Version)$(if ($i.Notes) { '  ·  ' + $i.Notes })"; tone = 'acc'; go = "Actualizar a $($i.Version)" } }
+    @{ st = "✓ Tienes la última versión ($($i.Version))." }
+}
+function Get-WebSettingsPanel {
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add((WH 'Tu perfil'))
+    $b.Add((WRow (Get-ProfileText (Get-UseProfile)) 'Decide qué modos tienes y qué ajustes se te recomiendan. Cámbialo si usas el equipo de otra forma.' @(WBtn 'setup' 'Cambiar perfil')))
+    $b.Add((WH 'Seguridad'))
+    $b.Add((WRow 'Punto de restauración antes de aplicar' 'Crea un punto de restauración de Windows antes de cada tanda de cambios. Windows solo guarda uno cada 24 horas.' @(WTg 'restorePoint' ([bool](Get-Setting 'restorePoint' $true)))))
+    $b.Add((WRow 'Crear un punto de restauración ahora' 'Una copia del estado de Windows a la que volver desde «Restaurar sistema» si algo fallara.' @(WBtn 'restoreNow' 'Crear ahora')))
+    $nb = @(Get-WebUndoAll).Count
+    $b.Add((WRow 'Deshacer todos los cambios de la app' "Devuelve a su valor original $(if ($nb -eq 1) { 'el ajuste' } else { "los $nb ajustes" }) que esta app ha cambiado en este PC. Las apps quitadas no se reinstalan solas (están en la Microsoft Store)." @(WBtn 'undoAll' 'Deshacer todo' -Off:($nb -eq 0) -ask '¿Seguro que quieres deshacer todos los ajustes que ha cambiado la app en este PC?')))
+    $b.Add((WH 'Llevar tu configuración a otro PC'))
+    $b.Add((WRow 'Guardar mi selección' 'Guarda qué ajustes tienes activos y tu modo en perfil.json: junto a la app (en el pen si la abriste desde ahí) y en Documentos.' @(WBtn 'saveProfile' 'Guardar perfil' -P)))
+    $pf = Find-Profile
+    $b.Add((WRow 'Cargar un perfil' $(if ($pf) { "Encontrado: $pf. Marca en este PC los mismos ajustes (los que existan aquí) para que los revises antes de aplicarlos." } else { 'No hay ningún perfil.json junto a la app ni en Documentos. Guarda uno en tu PC y cópialo al pen.' }) @(WBtn 'loadProfile' 'Cargar perfil' -Off:(-not $pf))))
+    $b.Add((WH 'Apariencia'))
+    $b.Add((WRow 'Color de la app' 'Elige el color de acento: botones, interruptores, gráficas y puntuación.' @(@{ k = 'sw'; a = 'accent'; v = "$(Get-Setting 'accent' 'Hielo')"; o = @($WebAccents.Keys | ForEach-Object { @{ v = $_; t = $_; hex = $WebAccents[$_] } }) })))
+    $b.Add((WRow 'Idioma / Language' 'Automático usa el idioma de Windows. Al cambiarlo, la app se reinicia.' @(@{ k = 'seg'; a = 'lang'; v = "$(Get-Setting 'lang' 'auto')"; o = @(@{ v = 'auto'; t = 'Automático' }, @{ v = 'es'; t = 'Español' }, @{ v = 'en'; t = 'English' }) })))
+    $b.Add((WH 'Avisos e informes'))
+    $b.Add((WRow 'Icono en la bandeja del sistema' 'Junto al reloj: cambia de modo con clic derecho, abre la app con doble clic y muestra la temperatura de la gráfica al pasar el ratón. Arranca solo al iniciar sesión.' @(WTg 'tray' (Test-TrayIcon))))
+    $b.Add((WRow 'Aviso semanal de drivers y actualizaciones' 'Cada sábado comprueba en segundo plano si hay un driver NVIDIA nuevo o actualizaciones de Windows pendientes, y te avisa con una notificación. Si todo está al día, no molesta.' @((WBtn 'weeklyTest' $(if ($script:WebWeeklyBusy) { 'Comprobando...' } else { 'Probar ahora' }) -Off:([bool]$script:WebWeeklyBusy)), (WTg 'weekly' (Test-WeeklyCheck)))))
+    $b.Add((WRow 'Exportar informe del PC' 'Crea en el escritorio un archivo de texto con tu equipo, diagnóstico, periféricos, salud del hardware y todos los ajustes. Útil para pedir ayuda o guardarlo.' @(WBtn 'export' 'Exportar informe')))
+    $b.Add((WH 'Actualizaciones de la app'))
+    $u = Get-WebUpdateState
+    $b.Add((WRow "Miki Tweaks $AppVersion" '' @($(if ($u.go) { WBtn 'appUpdate' $u.go -P -Off:([bool]$script:UpdateBusy) }), (WBtn 'appCheck' 'Buscar ahora' -Off:([bool]($script:WebUpdChecking -or $script:UpdateBusy)))) @{ st = $u.st; tone = $u.tone }))
+    $b.Add((WH 'Datos y acerca de'))
+    $b.Add((WRow 'Carpeta de datos' "Copias de seguridad de tus ajustes, registro y perfiles de este PC: $DataDir" @((WBtn 'copyReport' 'Copiar informe'), (WBtn 'openData' 'Abrir carpeta'))))
+    $b.Add((WRow 'Atajos de teclado' 'F5: volver a escanear  ·  Esc: cerrar el aviso de cambios aplicados  ·  Doble clic en la barra de título: maximizar.'))
+    $b.Add((WRow "Miki Tweaks $AppVersion" "Gratis para todo el mundo. Si te ha servido, puedes apoyar el proyecto para que siga mejorando. Instalada en $AppDir; para usarla en otro PC, copia al pen la carpeta que contiene «Abrir Miki Tweaks.cmd»." @($(if ($ProjectUrlDefault) { WBtn 'web' 'Web del proyecto' }), $(if ($SupportUrlDefault) { WBtn 'support' 'Apoyar el proyecto' -P }))))
+    $b.Add((WRow 'Aviso de uso' 'Miki Tweaks cambia ajustes de Windows, de tus juegos y de tus dispositivos. Úsala bajo tu responsabilidad: antes de aplicar crea un punto de restauración, cada ajuste se puede deshacer y nada se toca sin que lo marques. La mejora depende de cada PC y no se garantiza una cifra concreta: mídela tú mismo con el Benchmark.'))
+    @{ blocks = $b.ToArray() }
+}
+# Lo que en la clásica tocaba los interruptores de WPF
+function Save-Profile {
+    $ids = @($script:Tweaks | Where-Object { $_.Want } | ForEach-Object { $_.Id })
+    $st = Get-ModeState
+    $json = ([ordered]@{ app = 'Miki Tweaks'; version = $AppVersion; created = (Get-Date).ToString('yyyy-MM-dd HH:mm'); pc = $env:COMPUTERNAME; mode = $st.current; tweaks = $ids }) | ConvertTo-Json -Depth 4
+    $saved = @()
+    $targets = @(); if ($PSScriptRoot -and ($PSScriptRoot -ne $AppDir)) { $targets += (Join-Path $PSScriptRoot 'perfil.json') }
+    $targets += (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Miki Tweaks - perfil.json')
+    foreach ($x in $targets) { try { Set-Content -Path $x -Value $json -Encoding UTF8 -ErrorAction Stop; $saved += $x } catch {} }
+    Log "✓ Perfil guardado ($($ids.Count) ajuste$(if ($ids.Count -ne 1) { 's' })): $($saved -join '  y  ')"
+    Show-AppToast "Perfil guardado: $($ids.Count) ajuste$(if ($ids.Count -ne 1) { 's' })"
+    Send-WebPanel 'ajustes'
+}
+function Load-Profile {
+    $f = Find-Profile; if (-not $f) { return }
+    try { $o = Get-Content $f -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Log "✗ Perfil no válido: $f"; return }
+    $want = @($o.tweaks); $n = 0
+    foreach ($t in $script:Tweaks) { if (-not (Test-WebLocked $t) -and -not $t.Want -and ($want -contains $t.Id)) { $t.Want = $true; $n++ } }
+    Log "Perfil cargado desde $f ($n $(if ($n -eq 1) { 'ajuste marcado' } else { 'ajustes marcados' }))"
+    $modeTxt = if ($o.mode -and $ModeDefs.ContainsKey("$($o.mode)")) { " En ese PC usabas el $($ModeDefs["$($o.mode)"].Name): actívalo en Modos si quieres lo mismo." } else { '' }
+    Send-WebState 'resumen'
+    Show-AppToast "Perfil cargado: $n $(if ($n -eq 1) { 'ajuste marcado. Revísalo' } else { 'ajustes marcados. Revisa' }) y pulsa Aplicar cambios.$modeTxt"
+}
+function Show-UpdateState { Send-WebPanel 'ajustes' }
+function Start-UpdateCheck([switch]$Quiet) {
+    if ($script:UpdateReady -or $script:UpdateBusy) { Show-UpdateState; return }
+    $script:WebUpdChecking = $true; $script:UpdQuiet = [bool]$Quiet; Show-UpdateState
+    Start-Async $UpdateCheckWork @((Get-UpdateUrl), $AppVersion) {
+        param($r)
+        $script:UpdateInfo = $r; $script:WebUpdChecking = $false; Show-UpdateState
+        if ($r.Newer) { Log "Hay una versión nueva de Miki Tweaks: $($r.Version)"; Start-UpdateInstall -Auto }
+        elseif ($r.Error -and -not $script:UpdQuiet) { Log "· Actualizaciones de la app: $($r.Error)" }
+    }
+}
+function Open-MainApp {
+    $exe = Join-Path $AppDir 'MikiTweaks.exe'
+    $ps1 = if (Test-Path $AppPath) { $AppPath } else { $PSCommandPath }
+    # shortcut: mientras la interfaz web esté en pruebas se reabre con -Web; en la 11.0 sobra
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$ps1`" -Web"
+    if (-not (Test-Path $ps1) -and (Test-Path $exe)) { Start-Process $exe }
+}
+function Start-UpdateInstall([switch]$Auto) {
+    if ($script:UpdateReady) { Open-MainApp; $script:WebWin.Close(); return }   # botón «Reiniciar ahora»
+    $i = $script:UpdateInfo; if (-not $i -or -not $i.Newer -or $script:UpdateBusy) { return }
+    $script:UpdateBusy = $true; $script:UpdAuto = [bool]$Auto; Show-UpdateState
+    Start-Async $UpdateInstallWork @($i, $AppPath) {
+        param($r)
+        $script:UpdateBusy = $false
+        if (-not $r -or $r.Error) {
+            Log "✗ Actualización a $($script:UpdateInfo.Version): $($r.Error)"
+            if (-not $script:UpdAuto) { Show-AppToast "No se pudo actualizar: $($r.Error)" 'warn' }
+            Show-UpdateState; return
+        }
+        $script:UpdateReady = $script:UpdateInfo.Version
+        Log "✓ Miki Tweaks $script:UpdateReady instalada; se usará al volver a abrir la app"
+        if ($script:UpdAuto) { Show-AppToast "Miki Tweaks $script:UpdateReady instalada. Se usará la próxima vez que abras la app." 'ok'; Show-UpdateState }
+        else { Open-MainApp; $script:WebWin.Close() }
+    }
+}
+
+# ---- Historial ----
+function Get-WebHistoryPanel {
+    $hist = @(Get-ChangeHistory); [array]::Reverse($hist)
+    if (-not $hist.Count) { return @{ hero = @{ n = 0; l = 'Tandas de cambios' }; blocks = @(WNote 'Aún no has aplicado ningún cambio desde esta versión. Cada vez que pulses «Aplicar cambios» quedará aquí una tanda con fecha que podrás deshacer por separado.') } }
+    $byId = @{}; foreach ($t in $script:Tweaks) { $byId[$t.Id] = $t }
+    $b = New-Object System.Collections.Generic.List[object]
+    foreach ($x in $hist) {
+        $items = @($x.Items)
+        $undo = @(Get-WebBatchUndo $x $byId)
+        $d = try { [datetime]::ParseExact("$($x.Date)", 'yyyy-MM-dd HH:mm', $null).ToString('dd/MM/yyyy · HH:mm') } catch { "$($x.Date)" }
+        $list = @($items | ForEach-Object { @{ t = "$($_.Name)$(if (-not $_.Ok) { '  (falló)' })"; s = $(if (-not $_.Ok) { 'bad' } elseif ($_.Action -eq 'aplicado') { 'ok' } else { 'undo' }) } })
+        $b.Add((WRow $d "$($x.Label)  ·  $($items.Count) cambio$(if ($items.Count -ne 1) { 's' })" @(WBtn 'undoBatch' 'Deshacer esta tanda' -v $x.Id -Off:(-not $undo.Count)) @{ items = $list }))
+    }
+    @{ hero = @{ n = $hist.Count; l = 'Tandas de cambios' }; blocks = $b.ToArray() }
+}
+function Get-WebBatchUndo($x, $byId) {
+    @(@($x.Items) | Where-Object { $_.Action -eq 'aplicado' -and $_.Ok -and $byId[$_.Id] -and $byId[$_.Id].Applied -and $byId[$_.Id].HasBackup } | ForEach-Object { $byId[$_.Id] })
+}
+
+# ---- Caché y temporales ----
+function Get-WebCacheSel {
+    if (-not $script:WebCacheSel) { $script:WebCacheSel = @{}; foreach ($d in $CacheDefs) { $script:WebCacheSel[$d.Id] = [bool]$d.Rec } }
+    $script:WebCacheSel
+}
+function Get-WebCachePanel {
+    $sel = Get-WebCacheSel; $sz = $script:CacheSizes
+    if (-not $sz -and -not $script:WebCacheBusy) { Start-CacheScan }
+    $b = New-Object System.Collections.Generic.List[object]
+    foreach ($tier in @($true, $false)) {
+        $b.Add((WH $(if ($tier) { 'Recomendado' } else { 'Opcional · míralo antes de marcarlo' })))
+        foreach ($d in @($CacheDefs | Where-Object { $_.Rec -eq $tier })) {
+            $size = if (-not $sz) { '...' } elseif ($d.Special -eq 'dism') { '—' } else { Format-Size ([long]$sz[$d.Id]) }
+            $b.Add((WRow $d.Name $d.Desc @(@{ k = 'size'; t = $size }, (WTg 'cacheSel' ([bool]$sel[$d.Id]) -Off:([bool]$script:WebCacheBusy) -v $d.Id))))
+        }
+    }
+    $b.Add((WNote 'Nunca se tocan tus documentos, descargas, partidas guardadas ni clips de Medal. Si un archivo está en uso, simplemente se salta.'))
+    $selB = 0L; $n = 0; foreach ($d in $CacheDefs) { if ($sel[$d.Id]) { $n++; if ($sz) { $selB += [long]$sz[$d.Id] } } }
+    $state = if ($script:WebCacheState) { $script:WebCacheState } elseif (-not $sz) { 'Midiendo cuánto ocupa cada cosa...' } else { $all = 0L; foreach ($d in $CacheDefs) { $all += [long]$sz[$d.Id] }; "En total hay $(Format-Size $all) en cachés y temporales. Marca lo que quieras limpiar." }
+    $big = if ($sz) { Format-Size $selB } else { '...' }
+    $btn = if ($selB -gt 0) { "Liberar $(Format-Size $selB)" } else { 'Limpiar' }
+    @{ hero = @{ txt = $big; l = 'Espacio que puedes liberar'; sub = $state
+            btns = @((WBtn 'clean' $btn -P -Off:(($n -eq 0) -or -not $sz -or $script:WebCacheBusy)), (WBtn 'rescan' 'Analizar otra vez' -Off:([bool]$script:WebCacheBusy))) }
+        blocks = $b.ToArray() }
+}
+function Start-CacheScan {
+    $script:WebCacheBusy = $true; $script:WebCacheState = 'Midiendo cuánto ocupa cada cosa...'
+    Start-Async $CacheSizeWork @($CacheDefs, "$CacheFilesFn") { param($r) $script:WebCacheBusy = $false; Show-CacheSizes $r }
+}
+function Show-CacheSizes($r) { $script:CacheSizes = $r; if ($script:WebCacheState -like 'Midiendo*') { $script:WebCacheState = $null }; Update-NextSteps; Send-WebPanel 'cache' }
+function Start-CacheClean {
+    $sel = Get-WebCacheSel
+    $ids = @($CacheDefs | Where-Object { $sel[$_.Id] } | ForEach-Object { $_.Id })
+    if ($script:WuBusy -and ($ids -contains 'wu')) { $ids = @($ids | Where-Object { $_ -ne 'wu' }); Log '· Descargas de Windows Update: se salta porque hay una instalación en marcha' }
+    if (-not $ids.Count -or $script:WebCacheBusy) { return }
+    $before = 0L; foreach ($i in $ids) { $before += [long]$script:CacheSizes[$i] }
+    $script:CacheBefore = $before; $script:CacheIds = $ids; $script:WebCacheBusy = $true; $script:WebCacheState = 'Limpiando...'
+    $script:CacheSync = [hashtable]::Synchronized(@{ Step = '' })
+    Log "Limpiando: $(($CacheDefs | Where-Object { $ids -contains $_.Id } | ForEach-Object { $_.Name }) -join ', ')"
+    Send-WebPanel 'cache'
+    $script:CacheTimer = New-Object Windows.Threading.DispatcherTimer; $script:CacheTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+    $script:CacheTimer.Add_Tick({ $s = "$($script:CacheSync.Step)"; if ($s -and $s -ne $script:CacheLastStep) { $script:CacheLastStep = $s; $script:WebCacheState = "Limpiando: $(Tr $s)..."; Send-WebPanel 'cache' } })
+    $script:CacheTimer.Start()
+    Start-Async $CacheCleanWork @($CacheDefs, $ids, $script:CacheSync, "$CacheFilesFn") {
+        param($r)
+        $script:CacheTimer.Stop(); $script:WebCacheState = 'Comprobando cuánto se ha liberado...'; Send-WebPanel 'cache'
+        Start-Async $CacheSizeWork @($CacheDefs, "$CacheFilesFn") {
+            param($sz)
+            $now = 0L; foreach ($i in $script:CacheIds) { $now += [long]$sz[$i] }
+            $freed = [math]::Max(0, $script:CacheBefore - $now)
+            $script:WebCacheBusy = $false; $script:WebCacheState = "✓ Liberados $(Format-Size $freed). Lo que quede estaba en uso o es reciente."
+            Log "✓ Caché y temporales: liberados $(Format-Size $freed)"
+            $script:CacheSizes = $sz; Update-NextSteps; Send-WebPanel 'cache'
+        }
+    }
+}
+
+# ---- Actualizaciones (driver y Windows Update) ----
+function Get-WebUpdatesPanel {
+    $f = $script:Facts; $u = $script:WebUpd
+    if (-not $u) { $u = $script:WebUpd = @{ Drv = ''; DrvTone = ''; Wu = 'Busca las actualizaciones pendientes: seguridad, calidad y drivers que Windows considera necesarios.'; WuTone = '' } }
+    if (-not $script:DriverResult -and -not $u.DrvBusy -and -not $u.DrvDone) { Start-DriverCheck }
+    $inst = if ($f.NvDriver) { $f.NvDriver } else { $f.GPUDriver }; if ($f.GPUDriverDate) { $inst += "  ·  del $($f.GPUDriverDate)" }
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add((WH 'Driver de la gráfica'))
+    $drvBtns = @(); if ($u.DrvUrl) { $drvBtns += (WBtn 'drvOpen' $u.DrvBtn -P) }; $drvBtns += (WBtn 'drvCheck' 'Comprobar otra vez' -Off:([bool]$u.DrvBusy))
+    $b.Add((WRow "$($f.GPU)" "Instalado: $inst" $drvBtns @{ st = $u.Drv; tone = $u.DrvTone }))
+    if ($u.DrvHint) { $b.Add((WNote 'Al instalarlo, elige "Instalación personalizada" y marca "Instalación limpia".')) }
+    $b.Add((WH 'Windows Update'))
+    $list = @(); $need = 0
+    if ($script:WuResult -and -not $script:WuResult.Error) {
+        foreach ($x in @($script:WuResult.Updates)) { $list += @{ t = "$($x.Title)$(if ($x.MB -gt 0) { "  ·  $($x.MB) MB" })"; s = $(if ($x.Optional) { 'opt' } else { '' }) }; if (-not $x.Optional) { $need++ } }
+    }
+    $wuBtns = @((WBtn 'wuSearch' $(if ($script:WuResult) { 'Buscar otra vez' } else { 'Buscar' }) -P -Off:([bool]($u.WuBusy -or $script:WuBusy))))
+    if ($need -and -not $script:WuBusy) { $wuBtns += (WBtn 'wuInstall' "Instalar $need necesaria$(if ($need -ne 1) { 's' })" -P) }
+    $wuBtns += (WBtn 'wuOpen' 'Abrir Windows Update')
+    $b.Add((WRow 'Actualizaciones de Windows' '' $wuBtns @{ st = $u.Wu; tone = $u.WuTone; items = $list }))
+    $b.Add((WNote 'Las actualizaciones opcionales (normalmente drivers alternativos) se muestran pero no se instalan: el driver de la gráfica es mejor instalarlo desde arriba.'))
+    @{ blocks = $b.ToArray() }
+}
+function Start-DriverCheck {
+    $f = $script:Facts; $u = $script:WebUpd; if (-not $u) { [void](Get-WebUpdatesPanel); return }
+    $u.DrvUrl = $null; $u.DrvHint = $false
+    if ($f.IsNvidia) {
+        $u.Drv = 'Buscando el último driver en nvidia.com...'; $u.DrvTone = ''; $u.DrvBusy = $true
+        Start-Async $DriverCheckWork @($f.GPU) { param($r) $script:WebUpd.DrvBusy = $false; Show-DriverResult $r }
+    } else {
+        $url = if ($f.GPU -match 'AMD|Radeon') { 'https://www.amd.com/es/support/download/drivers.html' } elseif ($f.GPU -match 'Intel') { 'https://www.intel.com/content/www/es/es/support/detect.html' } else { '' }
+        $u.Drv = 'Para tu gráfica, lo más fiable es la herramienta oficial del fabricante, que detecta el driver exacto.'; $u.DrvDone = $true
+        if ($url) { $u.DrvUrl = $url; $u.DrvBtn = 'Abrir web oficial' }
+    }
+    Send-WebPanel 'actualizaciones'
+}
+function Show-DriverResult($r) {
+    $script:DriverResult = $r; $u = $script:WebUpd; $u.DrvDone = $true
+    if (-not $r -or $r.Error) {
+        $u.Drv = 'No se pudo comprobar ahora (sin conexión o la web de NVIDIA no respondió).'; $u.DrvTone = 'warn'
+        $u.DrvUrl = 'https://www.nvidia.com/es-es/drivers/'; $u.DrvBtn = 'Abrir web de NVIDIA'
+        Log "· Driver: no se pudo comprobar ($($r.Error))"
+    } else {
+        $inst = "$($script:Facts.NvDriver)"; $newer = $false
+        try { $newer = ([version]$r.Latest) -gt ([version]$inst) } catch { $newer = ($r.Latest -ne $inst) }
+        $script:DriverNewer = $newer
+        if ($newer) {
+            $u.Drv = "Hay un driver nuevo: $($r.Latest)  ·  publicado el $($r.Date)"; $u.DrvTone = 'acc'
+            $u.DrvUrl = "$($r.Url)"; $u.DrvBtn = "Descargar $($r.Latest)"; $u.DrvHint = $true
+            Log "Driver NVIDIA: hay versión nueva $($r.Latest) (tienes $inst)"
+        } else { $u.Drv = "✓ Tienes el último driver ($($r.Latest))"; $u.DrvTone = 'ok'; Log "Driver NVIDIA: al día ($inst)" }
+    }
+    Update-NextSteps; Send-WebPanel 'actualizaciones'
+}
+function Start-WuSearch {
+    $u = $script:WebUpd; $u.WuBusy = $true; $u.Wu = 'Buscando actualizaciones... puede tardar uno o dos minutos.'; $u.WuTone = ''
+    Send-WebPanel 'actualizaciones'
+    Start-Async $WuSearchWork $null { param($r) $script:WebUpd.WuBusy = $false; Show-WuResult $r }
+}
+function Show-WuResult($r) {
+    $script:WuResult = $r; $u = $script:WebUpd
+    if (-not $r -or $r.Error) { $u.Wu = "No se pudo consultar Windows Update ($($r.Error)). Prueba con «Abrir Windows Update»."; $u.WuTone = 'warn' }
+    else {
+        $all = @($r.Updates); $need = @($all | Where-Object { -not $_.Optional }).Count; $opt = $all.Count - $need
+        if ($all.Count -eq 0) { $u.Wu = '✓ Windows está al día.'; $u.WuTone = 'ok'; Log 'Windows Update: al día' }
+        else {
+            $u.Wu = "$need necesaria$(if ($need -ne 1) { 's' })  ·  $opt opcional$(if ($opt -ne 1) { 'es' })"; $u.WuTone = $(if ($need) { 'acc' } else { 'ok' })
+            Log "Windows Update: $need necesarias, $opt opcionales"
+        }
+    }
+    Update-NextSteps; Send-WebPanel 'actualizaciones'
+}
+function Start-WuInstall {
+    $u = $script:WebUpd; $script:WuBusy = $true
+    $u.Wu = 'Descargando e instalando... puede tardar varios minutos. No apagues el PC.'; $u.WuTone = 'acc'
+    Log 'Windows Update: instalando las actualizaciones necesarias...'
+    Send-WebPanel 'actualizaciones'
+    Start-Async $WuInstallWork $null {
+        param($r)
+        $u = $script:WebUpd; $script:WuBusy = $false
+        if (-not $r -or $r.Error) { $u.Wu = "La instalación falló: $($r.Error)"; $u.WuTone = 'warn'; Log "✗ Windows Update: $($r.Error)" }
+        else {
+            $ok = ($r.Result -eq 2 -or $r.Result -eq 3)
+            $n = if ($r.Count -eq 1) { '1 actualización instalada' } else { "$($r.Count) actualizaciones instaladas" }
+            $u.Wu = if ($r.Count -eq 0) { '✓ No había nada pendiente.' } elseif ($r.Reboot) { "✓ $n. Reinicia el PC para terminar." } elseif ($ok) { "✓ $n." } else { 'Terminó con errores; ábrelo en Windows Update para ver el detalle.' }
+            $u.WuTone = $(if ($ok -or $r.Count -eq 0) { 'ok' } else { 'warn' })
+            $script:WuResult = $null
+            Log "Windows Update: instalación terminada (código $($r.Result), reinicio: $($r.Reboot))"
+        }
+        Update-NextSteps; Send-WebPanel 'actualizaciones'
+    }
+}
+function Update-NextSteps { if ($script:Facts -and $script:Tweaks.Count) { Send-Web @{ type = 'next'; next = @(Get-WebNextSteps) } } }
+
+# ---- Bloques extra de la fase 3: stats (cifras grandes), graph, table, notes, ctl (fila de controles con etiqueta), tweaks, mon, top ----
+function WTable($cols, $rows, $align) { @{ k = 'table'; cols = @($cols); rows = @($rows); al = "$align" } }
+function WCtl($l, $c) { @{ k = 'ctl'; l = $l; c = @($c | Where-Object { $_ }) } }
+function WSeg($a, $v, $opts) { @{ k = 'seg'; a = $a; v = "$v"; o = @($opts) } }
+
+# ---- Rendimiento en vivo ----
+function Get-WebMonitorPanel {
+    $tiles = @(@{ id = 'cpu'; l = 'Procesador' })
+    if ($script:Facts.IsNvidia) { $tiles += @{ id = 'gpu'; l = 'Gráfica' }; $tiles += @{ id = 'temp'; l = 'Temperatura de la gráfica' } }
+    $tiles += @{ id = 'ram'; l = 'Memoria RAM' }; $tiles += @{ id = 'ping'; l = 'Ping a internet (1.1.1.1)' }; $tiles += @{ id = 'timer'; l = 'Resolución del temporizador' }
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add(@{ k = 'mon'; tiles = $tiles })
+    $b.Add((WH 'Lo que más procesador usa ahora')); $b.Add(@{ k = 'top' })
+    $b.Add((WH 'Conexión'))
+    foreach ($x in @(Get-WebConnBlocks)) { $b.Add($x) }
+    $b.Add((WNote 'Se actualiza cada segundo mientras tienes esta página abierta; al salir deja de medir para no gastar recursos. Truco: déjala abierta en otra pantalla mientras juegas en ventana para ver la temperatura.'))
+    @{ blocks = $b.ToArray() }
+}
+function Update-Monitor {
+    $s = $script:MonSync; if (-not $s -or $s.Tick -eq $script:MonLast) { return }
+    $script:MonLast = $s.Tick; $v = @{}
+    if ($null -ne $s.Cpu) { $v.cpu = @{ v = "$($s.Cpu) %"; n = $s.Cpu; max = 100; s = "$($script:Facts.CPU)" } }
+    if ($null -ne $s.Gpu) { $v.gpu = @{ v = "$($s.Gpu) %"; n = $s.Gpu; max = 100; s = ('{0} MHz  ·  VRAM {1:0.0} / {2:0.0} GB' -f $s.GpuClock, ($s.VramUsed / 1024), ($s.VramTotal / 1024)) } }
+    if ($null -ne $s.GpuTemp) {
+        $v.temp = @{ v = "$($s.GpuTemp) °C"; n = $s.GpuTemp; max = 100; tone = $(if ($s.GpuTemp -ge 85) { 'bad' } elseif ($s.GpuTemp -ge 75) { 'warn' } else { '' })
+            s = (Tr $(if ($s.GpuTemp -ge 85) { "Muy caliente · $($s.GpuPower) W" } elseif ($s.GpuTemp -ge 75) { "Caliente · $($s.GpuPower) W" } else { "Normal · $($s.GpuPower) W" })) }
+    }
+    if ($null -ne $s.RamUsed -and $s.RamTotal) { $pct = [math]::Round(100 * $s.RamUsed / $s.RamTotal); $v.ram = @{ v = "$pct %"; n = $pct; max = 100; s = (Tr ('{0:0.0} de {1:0.0} GB en uso' -f $s.RamUsed, $s.RamTotal)) } }
+    if ($null -ne $s.Ping) {
+        if ($s.Ping -ge 0) { $v.ping = @{ v = "$($s.Ping) ms"; n = $s.Ping; s = (Tr $(if ($s.Ping -le 20) { 'Excelente' } elseif ($s.Ping -le 50) { 'Bueno' } else { 'Alto: revisa tu conexión' })) } }
+        else { $v.ping = @{ v = (Tr 'Sin respuesta'); s = (Tr 'Sin conexión a internet') } }
+    }
+    if ($null -ne $s.TimerMs) { $v.timer = @{ v = ('{0:0.0##} ms' -f $s.TimerMs); n = $s.TimerMs; max = 16; s = (Tr $(if ($s.TimerMs -le 0.6) { 'Alta precisión: ideal para jugar' } elseif ($s.TimerMs -le 1.1) { 'Buena precisión' } else { 'La de Windows por defecto' })) } }
+    $top = @(); if ($s.Top) { foreach ($row in @($s.Top)) { $p = "$row" -split '\|'; $top += @{ t = $p[0]; v = "$($p[1]) %" } } }
+    Send-Web @{ type = 'mon'; v = $v; top = $top }
+}
+
+# ---- Herramientas de conexión (Rendimiento en vivo y Red) ----
+function Get-WebNet { if (-not $script:WebNet) { $script:WebNet = @{ Conn = @{}; Bloat = @{}; Route = @{ Sel = 2 } } }; $script:WebNet }
+function Get-WebConnBlocks {
+    $c = (Get-WebNet).Conn
+    $st = if ($c.St) { $c.St } else { 'Mide la latencia, la estabilidad (jitter) y la pérdida de paquetes hasta los centros de datos donde se alojan muchos juegos online.' }
+    $out = @(WRow 'Latencia a las regiones de servidores' $st @(WBtn 'connGo' $(if ($c.Busy) { 'Midiendo...' } elseif ($c.Rows) { 'Medir otra vez' } else { 'Medir conexión' }) -P -Off:([bool]$c.Busy)))
+    if ($c.Rows) {
+        $out += (WTable @('Destino', 'Latencia', 'Jitter', 'Pérdida') @(foreach ($x in @($c.Rows)) {
+                    $tone = if ($x.Avg -lt 0) { 'bad' } elseif ($x.Avg -le 40) { 'ok' } elseif ($x.Avg -le 90) { 'warn' } else { 'bad' }
+                    @{ c = @("$($x.Name)", $(if ($x.Avg -lt 0) { 'Sin respuesta' } else { "$($x.Avg) ms" }), "$($x.Jit) ms", "$($x.Loss) %"); tone = @('', $tone, '', $(if ($x.Loss -gt 0) { 'warn' } else { '' })) }
+                }) 'r')
+    }
+    $out
+}
+function Start-WebConn {
+    $c = (Get-WebNet).Conn; if ($c.Busy) { return }
+    $c.Busy = $true; $c.Rows = $null; $c.St = 'Midiendo... tarda unos 15 segundos.'
+    Start-Async $ConnWork (, $ConnTargets) {
+        param($r)
+        $c = $script:WebNet.Conn; $c.Busy = $false
+        if (-not $r -or $r.Error) { $c.St = "No se pudo medir: $($r.Error)" }
+        else {
+            $c.Rows = @($r.Rows); $c.St = 'Latencia media · jitter (variación) · pérdida. Para jugar: menos de 50 ms, jitter bajo y 0 % de pérdida.'
+            Log "Test de conexión: $((@($r.Rows) | ForEach-Object { "$($_.Name) $($_.Avg) ms" }) -join ', ')"
+        }
+        Send-WebPanel $script:WebCur
+    }
+}
+function Get-WebNetToolsPanel {
+    $n = Get-WebNet; $k = $n.Bloat; $r = $k.Res
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add((WH 'Herramientas de conexión'))
+    $st = if ($k.St) { $k.St } else { 'La causa más común de los picos de lag en casa: alguien descarga, ve una serie o sube fotos y tu ping se dispara. Este test mide tu ping en reposo y con la conexión a tope, y te dice si tu router lo gestiona bien. En fibra rápida usa hasta 1 GB de datos: no lo hagas con datos móviles.' }
+    $b.Add((WRow 'Ping con la conexión ocupada (bufferbloat)' $st @(WBtn 'bloatGo' $(if ($k.Busy) { 'Midiendo...' } elseif ($r) { 'Repetir test' } else { 'Hacer el test' }) -P -Off:([bool]$k.Busy))))
+    if ($r) {
+        $tone = { param($v) if ($null -eq $v) { '' } elseif ($v -lt 30) { 'ok' } elseif ($v -lt 60) { 'ok' } elseif ($v -lt 200) { 'warn' } else { 'bad' } }
+        $fmt = { param($v) if ($null -eq $v) { 'sin medir' } else { "+$v ms" } }
+        $gt = switch ($r.Grade) { { $_ -in 'A+', 'A', 'B' } { 'ok' } 'C' { 'warn' } default { 'bad' } }
+        $b.Add(@{ k = 'stats'; o = @(@{ l = 'Nota'; v = "$($r.Grade)"; tone = $gt }, @{ l = 'En reposo'; v = "$($r.Idle) ms" }, @{ l = 'Descargando'; v = (& $fmt $r.DownInc); tone = (& $tone $r.DownInc) }, @{ l = 'Subiendo'; v = (& $fmt $r.UpInc); tone = (& $tone $r.UpInc) }) })
+        $b.Add((WNote "Velocidad medida (aproximada): $($r.DownMbps) Mbps de bajada  ·  $($r.UpMbps) Mbps de subida  ·  pérdida $($r.Loss) %  ·  el test ha usado unos $($r.MB) MB de datos."))
+        $adv = switch ($r.Grade) {
+            { $_ -in 'A+', 'A' } { 'Tu router gestiona muy bien el tráfico: aunque alguien en casa descargue o vea vídeos, tu ping apenas sube. Si notas lag, no viene de aquí: mira la ruta hasta el servidor más abajo.' }
+            'B' { 'Tu ping sube algo cuando la conexión está ocupada. Si notas tirones cuando otros usan internet, activa QoS o SQM en tu router (o pide a los demás que pausen las descargas grandes mientras juegas).' }
+            default { 'Cuando la conexión está ocupada tu ping se dispara: esta es la causa típica de los picos de lag cuando alguien ve una serie, descarga juegos o sube fotos. Solución: en la configuración del router, activa «QoS», «SQM» o «Smart Queue» y limita la velocidad a un 90 % de la que tienes contratada. Si tu router no lo tiene, juega por cable y activa «Pausar descargas mientras juegas» en Modos.' }
+        }
+        $b.Add(@{ k = 'notes'; o = @(@{ t = $adv; tone = $gt }) })
+    }
+    $q = $n.Route; $rr = $q.Res
+    $regions = @(for ($i = 0; $i -lt $ConnTargets.Count; $i++) { if ($ConnTargets[$i][0] -notmatch 'Google') { @{ v = "$i"; t = $ConnTargets[$i][0] } } })
+    $st = if ($q.St) { $q.St } else { 'Sigue el camino de tus paquetes salto a salto hasta una región de servidores y te dice si el problema está en tu casa, en tu operador o más lejos (donde ya no depende de ti).' }
+    $b.Add((WRow '¿Dónde se pierde tu conexión?' $st @(WBtn 'routeGo' $(if ($q.Busy) { 'Analizando...' } elseif ($rr) { 'Analizar otra vez' } else { 'Analizar ruta' }) -P -Off:([bool]$q.Busy))))
+    $b.Add((WCtl 'Región' @(WSeg 'routeSel' $q.Sel $regions)))
+    if ($rr) {
+        $b.Add(@{ k = 'notes'; o = @(@{ t = "$($rr.Verdict)"; d = "$($rr.Detail)"; tone = $(switch ($rr.Level) { 'ok' { 'ok' } 'warn' { 'warn' } default { 'bad' } }) }) })
+        $b.Add((WTable @('#', 'Salto', 'Latencia', 'Pérdida') @(foreach ($h in @($rr.Rows)) {
+                    $lbl = if ($h.Dest) { "Destino: $($rr.Target)$(if ($rr.Via -eq 'tcp') { ' (medido por TCP)' })" } elseif (-not $h.Addr) { 'Sin respuesta (normal en algunos routers)' } elseif ($h.Ttl -eq 1 -and $h.Private) { "Tu router  ·  $($h.Addr)" } elseif ($h.Name) { "$($h.Name)" } else { "$($h.Addr)" }
+                    $lc = if ($null -ne $h.Loss -and $h.Loss -ge 10) { if ($h.Dest) { 'bad' } else { 'warn' } } else { '' }
+                    @{ c = @($(if ($h.Dest) { '' } else { "$($h.Ttl)" }), $lbl, $(if ($null -eq $h.Avg) { '-' } else { "$($h.Avg) ms" }), $(if ($null -eq $h.Loss) { '-' } else { "$($h.Loss) %" })); tone = @('dim', $(if (-not $h.Addr) { 'dim' } else { '' }), '', $lc) }
+                }) 'r'))
+    }
+    @{ blocks = $b.ToArray() }
+}
+function Start-WebBloat {
+    $k = (Get-WebNet).Bloat; if ($k.Busy) { return }
+    $k.Busy = $true; $k.Res = $null; $k.St = 'Midiendo durante unos 25 segundos: primero en reposo, luego descargando y después subiendo a tope. Mientras tanto, no uses internet en este PC.'
+    Start-Async $BloatWork (, 0) {
+        param($r)
+        $k = $script:WebNet.Bloat; $k.Busy = $false
+        if (-not $r -or $r.Error) { $k.St = "No se pudo hacer el test: $(if ($r) { $r.Error } else { 'error desconocido' })" }
+        else {
+            $k.Res = $r
+            $k.St = "Resultado: nota $($r.Grade). En reposo $($r.Idle) ms; con la conexión ocupada sube hasta +$($r.Worst) ms$(if ($r.Tcp) { ' (medido por TCP porque tu red bloquea los pings)' })."
+            Log "Test de bufferbloat: nota $($r.Grade) (reposo $($r.Idle) ms, descarga +$($r.DownInc) ms, subida +$($r.UpInc) ms, $($r.DownMbps)/$($r.UpMbps) Mbps)"
+        }
+        Send-WebPanel 'nettools'
+    }
+}
+function Start-WebRoute {
+    $q = (Get-WebNet).Route; if ($q.Busy) { return }
+    $tg = $ConnTargets[[int]$q.Sel]
+    $q.Busy = $true; $q.Res = $null; $q.St = "Siguiendo la ruta hasta $($tg[0])... tarda unos 15 segundos."
+    Start-Async $RouteWork (, $tg) {
+        param($r)
+        $q = $script:WebNet.Route; $q.Busy = $false
+        if (-not $r -or $r.Error) { $q.St = "No se pudo analizar: $(if ($r) { $r.Error } else { 'error desconocido' })" }
+        else {
+            $q.Res = $r; $q.St = "Ruta hasta $($r.Target): $(@($r.Rows).Count) saltos. Cada salto es un router por el que pasan tus paquetes; la pérdida solo importa si sigue hasta el destino."
+            Log "Ruta hasta $($r.Target): $($r.Verdict)"
+        }
+        Send-WebPanel 'nettools'
+    }
+}
+
+# ---- Periféricos ----
+function Get-WebPeripheralsPanel {
+    $f = $script:Facts
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add((WH 'Tus periféricos'))
+    $list = @($f.Peripherals | Sort-Object { if ($_.Bus -eq 'Integrado') { 1 } else { 0 } })
+    $script:WebFw = @()
+    if ($list.Count -eq 0) { $b.Add((WNote 'No se ha detectado ningún periférico externo.')) }
+    $i = 0
+    foreach ($d in $list) {
+        $brand = Get-DeviceBrand $d
+        $soft = if ($brand -and $brand[2]) { @($f.InstalledApps | Where-Object { $_ -match [regex]::Escape($brand[2]) } | Select-Object -First 1) } else { @() }
+        $sub = @(($d.Kinds | ForEach-Object { Tr $_ }) -join ' + ', (Tr "$($d.Bus)")); if ($brand) { $sub = @($brand[0]) + $sub }
+        $softTxt = if ($d.Bus -eq 'Integrado') { 'Integrado en el portátil: se actualiza con la BIOS y Windows Update.' }
+                   elseif ($soft.Count) { "✓ $($soft[0]) instalado: ábrelo para comprobar si hay firmware nuevo." }
+                   elseif ($brand -and $brand[1]) { "Software oficial: $($brand[1]). Ahí se configura y se actualiza el firmware." }
+                   else { 'Marca no reconocida: busca el software oficial con el botón.' }
+        $q = if ($brand) { "$($brand[0]) $($d.Name) firmware update" } elseif ($d.Vid) { "$($d.Name) USB VID $($d.Vid) PID $($d.Pid) software firmware" } else { "$($d.Name) firmware update" }
+        $script:WebFw += ('https://www.google.com/search?q=' + [uri]::EscapeDataString($q))
+        $btns = if ($d.Bus -eq 'Integrado') { @() } else { @(WBtn 'fw' 'Buscar firmware oficial' -v $i) }
+        $b.Add((WRow "$($d.Name)" ($sub -join '  ·  ') $btns @{ st = $softTxt; tone = $(if ($soft.Count) { 'ok' } else { '' }) }))
+        $i++
+    }
+    $b.Add((WNote 'El firmware se actualiza siempre con el programa oficial de cada marca y sin desconectar el periférico mientras tanto. Ninguna app genérica puede hacerlo de forma segura.'))
+    $b.Add((WH 'Test de polling rate del ratón'))
+    $p = $script:WebPoll; if (-not $p) { $p = $script:WebPoll = @{ St = 'Muchos ratones vienen a 500 Hz de fábrica o se resetean tras una actualización. Pulsa «Iniciar test» y mueve el ratón en círculos rápidos.'; Hz = '— Hz' } }
+    $b.Add((WRow '¿A cuántos Hz va de verdad tu ratón?' '' @(@{ k = 'size'; t = $p.Hz; id = 'pollHz'; big = $true }, (WBtn 'pollGo' $(if ($p.Busy) { 'Midiendo...' } elseif ($p.Done) { 'Repetir test' } else { 'Iniciar test' }) -P -Off:([bool]$p.Busy))) @{ st = $p.St; tone = $p.Tone }))
+    $tw = @($script:Tweaks | Where-Object { $_.Category -eq 'Perifericos' } | ForEach-Object { "$($_.Id)" })
+    if ($tw.Count) { $b.Add((WH 'Ajustes')); $b.Add(@{ k = 'tweaks'; ids = $tw }) }
+    @{ blocks = $b.ToArray() }
+}
+function Start-PollTest {
+    $p = $script:WebPoll; if (-not $p -or $p.Busy) { return }
+    if (-not (Initialize-RawMouse)) { $p.St = 'No se pudo iniciar el test en este equipo.'; Send-WebPanel 'perifericos'; return }
+    $hwnd = (New-Object Windows.Interop.WindowInteropHelper $script:WebWin).Handle
+    [void][CtRawMouse]::Start($hwnd)
+    $script:PollMax = 0.0; $script:PollStart = Get-Date
+    $p.Busy = $true; $p.St = 'Mueve el ratón en círculos rápidos y amplios durante 6 segundos...'; $p.Tone = 'acc'
+    Send-WebPanel 'perifericos'
+    if (-not $script:PollTimer) {
+        $script:PollTimer = New-Object Windows.Threading.DispatcherTimer; $script:PollTimer.Interval = [TimeSpan]::FromMilliseconds(100)
+        $script:PollTimer.Add_Tick({
+            $r = [CtRawMouse]::Rate(250); if ($r -gt $script:PollMax) { $script:PollMax = $r }
+            Send-Web @{ type = 'set'; id = 'pollHz'; t = ('{0:0} Hz' -f $r) }
+            if (((Get-Date) - $script:PollStart).TotalSeconds -ge 6) { Stop-PollTest -Finish }
+        })
+    }
+    $script:PollTimer.Start()
+}
+function Stop-PollTest([switch]$Finish) {
+    if ($script:PollTimer) { $script:PollTimer.Stop() }
+    if ('CtRawMouse' -as [type]) { if ([CtRawMouse]::Active) { [CtRawMouse]::Stop() } }
+    $p = $script:WebPoll; if (-not $p) { return }
+    $p.Busy = $false; if (-not $Finish) { return }
+    $p.Done = $true; $m = $script:PollMax
+    if ($m -lt 60) { $p.Hz = '—'; $p.St = 'No se ha detectado movimiento suficiente. Repite el test moviendo el ratón sin parar.'; $p.Tone = 'warn' }
+    else {
+        $std = @(125, 250, 500, 1000, 2000, 4000, 8000) | Where-Object { $m -ge $_ * 0.8 } | Select-Object -Last 1; if (-not $std) { $std = 125 }
+        $p.Hz = "$std Hz"
+        if ($std -ge 1000) { $p.St = ('✓ Tu ratón funciona a unos {0} Hz (pico medido: {1:0} Hz). Perfecto para jugar.' -f $std, $m); $p.Tone = 'ok' }
+        else { $p.St = ('Tu ratón funciona a unos {0} Hz (pico: {1:0} Hz). Súbelo a 1000 Hz o más en el software de la marca: se nota en la puntería.' -f $std, $m); $p.Tone = 'warn' }
+        Log ('Test de polling rate: {0} Hz (pico {1:0} Hz)' -f $std, $m)
+    }
+    Send-WebPanel 'perifericos'
+}
+
+# ---- Salud del PC ----
+function Get-WebHealthPanel {
+    $f = $script:Facts
+    $b = New-Object System.Collections.Generic.List[object]
+    $b.Add((WH 'BIOS'))
+    $age = $null; try { $age = [int](((Get-Date) - [datetime]::ParseExact($f.BiosDate, 'dd/MM/yyyy', $null)).TotalDays / 30) } catch {}
+    $st = if ($null -eq $age) { 'Sin fecha' } elseif ($age -ge 24) { "De hace $age meses" } else { 'Reciente' }
+    $b.Add((WRow "Versión $($f.BiosVersion)" "Fecha: $($f.BiosDate)  ·  Placa: $($f.Board)" @(WBtn 'bios' 'Buscar BIOS oficial') @{ pill = @{ t = $st; tone = $(if ($age -ge 24) { 'warn' } else { 'ok' }) }; ps = @('Las BIOS nuevas suelen mejorar estabilidad, compatibilidad y a veces temperaturas. Se instalan solo con la herramienta oficial del fabricante y con el cargador puesto.') }))
+    $b.Add((WH 'Discos'))
+    foreach ($d in @($f.Disks)) {
+        $ok = ($d.Health -eq 'Healthy'); $wear = if ($null -ne $d.Wear) { [int]$d.Wear } else { $null }
+        $st = if (-not $ok) { 'Con problemas' } elseif ($null -ne $wear -and $wear -ge 80) { 'Desgastado' } else { 'Buen estado' }
+        $bits = @(); if ($null -ne $wear) { $bits += "Desgaste: $wear %" }; if ($d.Temp) { $bits += "Temperatura: $($d.Temp) °C" }; if ($d.Hours) { $bits += "Encendido: $([math]::Round($d.Hours / 24)) días" }
+        $ps = @($(if ($bits.Count) { ($bits | ForEach-Object { Tr $_ }) -join '  ·  ' } else { 'Windows no da datos SMART de este disco.' })); if (-not $ok) { $ps += 'Haz copia de seguridad de lo importante cuanto antes.' }
+        $b.Add((WRow "$($d.Name)" "$($d.SizeGB) GB  ·  $($d.Media)  ·  $($d.Bus)" @() @{ pill = @{ t = $st; tone = $(if ($st -eq 'Buen estado') { 'ok' } elseif ($st -eq 'Desgastado') { 'warn' } else { 'bad' }) }; ps = $ps }))
+    }
+    if ($f.BatteryHealth) {
+        $b.Add((WH 'Batería'))
+        $h = [int]$f.BatteryHealth
+        $st = if ($h -ge 80) { "Salud $h %" } elseif ($h -ge 60) { "Salud $h %: algo gastada" } else { "Salud $h %: muy gastada" }
+        $ps = @(); if ($f.BatteryCycles) { $ps += "Ciclos de carga: $($f.BatteryCycles)" }
+        $ps += 'Para cuidarla: si juegas siempre enchufado, activa en el programa del fabricante (MSI Center, Armoury Crate, Lenovo Vantage...) el límite de carga al 80 %.'
+        $b.Add((WRow 'Batería del portátil' ('Capacidad actual: {0:N0} mWh de {1:N0} mWh originales' -f $f.BatteryFull, $f.BatteryDesign) @() @{ pill = @{ t = $st; tone = $(if ($h -ge 80) { 'ok' } elseif ($h -ge 60) { 'warn' } else { 'bad' }) }; ps = $ps }))
+    }
+    $b.Add((WH 'Windows'))
+    if ($f.BootSeconds) {
+        $s = [int]$f.BootSeconds; $st = if ($s -le 30) { 'Rápido' } elseif ($s -le 60) { 'Normal' } else { 'Lento' }
+        $b.Add((WRow "Arranque de Windows: $s segundos" "Medido por Windows en el último arranque completo ($($f.BootDate))." @() @{ pill = @{ t = $st; tone = $(if ($s -le 30) { 'ok' } elseif ($s -le 60) { '' } else { 'warn' }) }; ps = @('Quitar programas de la sección «Inicio de Windows» es lo que más lo acelera.') }))
+    }
+    $rp = $script:WebRepair
+    $b.Add((WRow 'Reparar Windows' 'Comprueba y repara los archivos del sistema con las herramientas oficiales de Microsoft (DISM y SFC). Útil si notas fallos raros, cuelgues o errores. Tarda entre 10 y 30 minutos y puedes seguir usando el PC.' @(WBtn 'repair' $(if ($rp.Busy) { 'Reparando... (no apagues el PC)' } else { 'Reparar ahora' }) -Off:([bool]$rp.Busy) -ask 'Se van a comprobar y reparar los archivos de Windows (DISM + SFC). Tarda entre 10 y 30 minutos. ¿Empezar?') @{ pill = @{ t = 'Mantenimiento' }; st = $rp.St; tone = $rp.Tone }))
+    @{ blocks = $b.ToArray() }
+}
+function Start-RepairWindows {
+    if ($script:WebRepair.Busy) { return }
+    $script:WebRepair = @{ Busy = $true; St = 'Reparando... puede tardar hasta 30 minutos. Puedes seguir usando el PC.'; Tone = 'acc' }
+    Log 'Reparar Windows: DISM /RestoreHealth y SFC /scannow en marcha...'
+    Send-WebPanel 'salud'
+    Start-Async $RepairWork $null {
+        param($r)
+        if ($r.Error) { $script:WebRepair = @{ St = "No se pudo reparar: $($r.Error)"; Tone = 'warn' }; Log "✗ Reparar Windows: $($r.Error)" }
+        else {
+            $ok = ($r.Dism -eq 0 -and $r.Sfc -eq 0)
+            $script:WebRepair = @{ Tone = $(if ($ok) { 'ok' } else { 'warn' }); St = $(if ($ok) { 'Reparación terminada: Windows está en buen estado o se ha reparado. Reinicia cuando puedas.' } else { "Terminó con códigos DISM $($r.Dism) / SFC $($r.Sfc). Reinicia y, si sigues con problemas, vuelve a ejecutarlo." }) }
+            Log "Reparar Windows terminado (DISM: $($r.Dism), SFC: $($r.Sfc)). El detalle está en C:\Windows\Logs\CBS\CBS.log"
+            Show-AppToast 'Reparación de Windows terminada'
+        }
+        Send-WebPanel 'salud'
+    }
+}
+
+# ---- Benchmark ----
+function Get-WebBench {
+    if (-not $script:WebBench) {
+        $runs = @(Get-BenchRuns); $pref = if ($runs.Count) { "$($runs[-1].Game)" } else { '' }
+        $ids = @(@($script:Facts.Games) | ForEach-Object { "$($_.Id)" })
+        $g = if ($ids -contains $pref) { $pref } elseif ($ids.Count) { $ids[0] } else { $null }
+        $script:WebBench = @{ Game = $g; Seconds = 60; Label = $null; Base = $null; St = $null; Tone = '' }
+    }
+    $script:WebBench
+}
+function Select-BenchGame($id) {
+    $b = Get-WebBench; $b.Game = $id; $b.Base = $null
+    $b.Label = if (@(Get-BenchRuns | Where-Object { $_.Game -eq $id }).Count) { 'Después de los ajustes' } else { 'Antes de los ajustes' }
+}
+function Get-WebBenchPanel {
+    $b = Get-WebBench; $s = $script:BenchSync
+    $running = $s -and $s.State -in @('wait', 'countdown', 'capture', 'analyze')
+    if (-not $b.Label -and $b.Game) { Select-BenchGame $b.Game }
+    $blk = New-Object System.Collections.Generic.List[object]
+    $games = @(@($script:Facts.Games) | ForEach-Object { @{ v = "$($_.Id)"; t = $GameDefById[$_.Id].Name } })
+    $st = if ($b.St) { $b.St } elseif (-not $games.Count) { 'No se ha detectado ningún juego compatible en este PC.' } else { 'Elige juego y duración, pulsa Empezar y entra en partida o en el campo de tiro. La medición empieza sola cuando el juego está abierto, con un aviso sonoro al empezar y al terminar.' }
+    $blk.Add((WH 'Medición de FPS y latencia'))
+    $blk.Add(@{ k = 'note'; t = $st; tone = $b.Tone; big = $true })
+    if ($games.Count) {
+        $blk.Add((WCtl 'Juego' @(WSeg 'bGame' $b.Game $games)))
+        $blk.Add((WCtl 'Duración' @(WSeg 'bDur' $b.Seconds @(30, 60, 120 | ForEach-Object { @{ v = "$_"; t = "$_ s" } }))))
+        $blk.Add((WCtl 'Nombre de la medición' @(@{ k = 'input'; a = 'bLabel'; v = (Tr "$($b.Label)"); max = 40 })))
+        $blk.Add((WCtl '' @($(if ($running) { WBtn 'bCancel' 'Cancelar' } else { WBtn 'bStart' 'Empezar medición' -P -Off:([bool]$b.Busy) }))))
+    }
+    $blk.Add((WNote 'Para comparar de forma justa: misma escena (por ejemplo el campo de tiro o un mapa creativo), mismos gráficos, misma duración y nada más abierto. Usa PresentMon, la herramienta de Intel en la que se basan HWiNFO, FrameView u OCCT.'))
+    $all = @(Get-BenchRuns); $runs = @($all | Where-Object { $_.Game -eq $b.Game })
+    $hero = $null
+    if ($running) { $hero = @{ txt = "$($b.Big)"; l = 'Midiendo' } }
+    if ($runs.Count -eq 0) { $blk.Add(@{ k = 'notes'; o = @(@{ t = 'Aún no hay mediciones de este juego. Haz una ahora (antes de aplicar ajustes) y otra después: aquí verás la diferencia en FPS, estabilidad y latencia.' }) }) }
+    else {
+        $r = $runs[-1]
+        if (-not $hero) { $hero = @{ n = [int][math]::Round([double]$r.AvgFps); l = 'FPS medios en la última medición' } }
+        $blk.Add((WH ("Última medición  ·  {0}  ·  {1}" -f "$($r.Label)", $r.Date)))
+        $latTxt = if ($null -ne $r.InputLat) { (Format-Num $r.InputLat '0.0') + ' ms' } elseif ($null -ne $r.Latency) { (Format-Num $r.Latency '0.0') + ' ms' } else { '—' }
+        $blk.Add(@{ k = 'stats'; o = @(
+                    @{ l = 'FPS medios'; v = (Format-Num $r.AvgFps); sub = "$($r.Frames) fotogramas en $($r.Seconds) s" },
+                    @{ l = '1 % más bajo'; v = (Format-Num $r.Low1); sub = 'Lo que notas en los tirones'; tone = 'acc' },
+                    @{ l = '0,1 % más bajo'; v = (Format-Num $r.Low01); sub = 'Los peores momentos' },
+                    @{ l = 'Latencia'; v = $latTxt; sub = $(if ($null -ne $r.InputLat) { 'Del ratón a la pantalla' } else { 'Del fotograma a la pantalla' }) },
+                    @{ l = 'Tirones'; v = ((Format-Num $r.StutPerMin '0.#') + ' /min'); sub = ('Variación: ' + (Format-Num $r.Sd '0.0') + ' ms'); tone = $(if ([double]$r.StutPerMin -gt 5) { 'warn' } else { '' }) }) })
+        $g = @($r.Graph | ForEach-Object { [double]$_ })
+        if ($g.Count -gt 1) { $blk.Add(@{ k = 'graph'; pts = $g; avg = [double]$r.AvgFt; max = [math]::Max([double]$r.P99Ft * 1.8, [double]$r.AvgFt * 2.2); t = "Tiempo de cada fotograma (más plano = más fluido; los picos son tirones)  ·  media $(Format-Num $r.AvgFt '0.00') ms" }) }
+        $notes = @()
+        if ($null -ne $r.GpuBound) {
+            if ([double]$r.GpuBound -ge 90) { $notes += @{ t = "La gráfica va al límite ($($r.GpuBound) % del tiempo ocupada): para más FPS, baja ajustes gráficos o la resolución 3D." } }
+            elseif ([double]$r.GpuBound -le 65) { $notes += @{ t = "El procesador es el que limita (la gráfica solo va al $($r.GpuBound) %): bajar gráficos casi no dará FPS; cierra programas en segundo plano."; tone = 'warn' } }
+            else { $notes += @{ t = "Procesador y gráfica están equilibrados (gráfica al $($r.GpuBound) %)."; tone = 'ok' } }
+        }
+        if ("$($r.PresentMode)" -match '^Hardware') { $notes += @{ t = "Presentación directa a la pantalla ($($r.PresentMode)): la vía de menor latencia."; tone = 'ok' } }
+        elseif ("$($r.PresentMode)" -match 'Composed') { $notes += @{ t = "La imagen pasa por el compositor de Windows ($($r.PresentMode)), que añade latencia: usa pantalla completa o activa las optimizaciones para juegos en ventana."; tone = 'warn' } }
+        if ([double]$r.StutPerMin -gt 5) { $notes += @{ t = 'Hay tirones frecuentes: prueba a limpiar la caché de sombreadores (Caché y temporales), revisa la temperatura en Rendimiento en vivo y cierra lo que no uses.'; tone = 'warn' } }
+        if ($notes.Count) { $blk.Add(@{ k = 'notes'; o = $notes }) }
+        if ($runs.Count -ge 2) {
+            $prev = @($runs[0..($runs.Count - 2)]); [array]::Reverse($prev)
+            $base = $prev | Where-Object { "$($_.Id)" -eq "$($b.Base)" } | Select-Object -First 1
+            if (-not $base) { $base = ($prev | Where-Object { "$($_.Label)" -match 'Antes' } | Select-Object -Last 1); if (-not $base) { $base = $prev[-1] } }
+            $blk.Add((WH 'Comparar con'))
+            $blk.Add((WCtl '' @(WSeg 'bBase' "$($base.Id)" @($prev | Select-Object -First 8 | ForEach-Object { @{ v = "$($_.Id)"; t = "$($_.Label)  ·  $($_.Date)" } }))))
+            foreach ($x in @(Get-WebBenchCompare $base $r)) { $blk.Add($x) }
+        }
+    }
+    if ($all.Count) {
+        $blk.Add((WH 'Historial'))
+        $blk.Add((WTable @('Fecha', 'Juego · medición', 'FPS', '1 % bajo', 'Latencia', '') @(foreach ($x in ($all | Sort-Object Date -Descending | Select-Object -First 20)) {
+                        $lt = if ($null -ne $x.InputLat) { (Format-Num $x.InputLat '0.0') + ' ms' } elseif ($null -ne $x.Latency) { (Format-Num $x.Latency '0.0') + ' ms' } else { '—' }
+                        @{ c = @("$($x.Date)", "$($x.GameName)  ·  $($x.Label)", (Format-Num $x.AvgFps), (Format-Num $x.Low1), $lt); tone = @('dim', '', 'b', 'acc', 'dim'); del = @{ a = 'bDel'; v = "$($x.Id)"; t = 'Borrar esta medición' } }
+                    }) 'r'))
+    }
+    @{ hero = $hero; blocks = $blk.ToArray() }
+}
+function Get-WebBenchCompare($base, $now) {
+    function Pct2($a, $c) { if ($null -eq $a -or $null -eq $c -or "$a" -eq '' -or [double]$a -eq 0) { return $null }; return 100 * ([double]$c - [double]$a) / [double]$a }
+    $fpsP = Pct2 $base.AvgFps $now.AvgFps; $lowP = Pct2 $base.Low1 $now.Low1
+    $bLat = if ($null -ne $now.InputLat -and $null -ne $base.InputLat) { @($base.InputLat, $now.InputLat) } else { @($base.Latency, $now.Latency) }
+    $head = if ($null -ne $fpsP) { ('{0}{1:0.#} % de FPS medios  ·  {2}{3:0.#} % en el 1 % más bajo' -f $(if ($fpsP -ge 0) { '+' } else { '' }), $fpsP, $(if ($lowP -ge 0) { '+' } else { '' }), $lowP) } else { '' }
+    $good = ($fpsP -ge 2 -or $lowP -ge 3); $bad = ($fpsP -le -3 -and $lowP -le -3)
+    $verdict = if ($good) { 'Mejora clara respecto a la medición elegida.' } elseif ($bad) { 'Ha ido a peor: revisa si la escena era la misma o deshaz los últimos cambios.' } else { 'Diferencia pequeña: dentro de lo que varía entre partidas. Repite la medición para confirmarlo.' }
+    $rows = foreach ($d in @(@('FPS medios', $base.AvgFps, $now.AvgFps, $true, '0'), @('1 % más bajo', $base.Low1, $now.Low1, $true, '0'), @('0,1 % más bajo', $base.Low01, $now.Low01, $true, '0'),
+            @('Latencia (ms)', $bLat[0], $bLat[1], $false, '0.0'), @('Variación (ms)', $base.Sd, $now.Sd, $false, '0.0'), @('Tirones por minuto', $base.StutPerMin, $now.StutPerMin, $false, '0.#'))) {
+        $p = Pct2 $d[1] $d[2]; $chg = if ($null -eq $p) { '—' } else { ('{0}{1:0.#} %' -f $(if ($p -ge 0) { '+' } else { '' }), $p) }
+        $better = if ($null -eq $p -or [math]::Abs($p) -lt 1.5) { $null } elseif ($d[3]) { $p -gt 0 } else { $p -lt 0 }
+        @{ c = @($d[0], (Format-Num $d[1] $d[4]), (Format-Num $d[2] $d[4]), $chg); tone = @('', 'dim', 'b', $(if ($null -eq $better) { 'dim' } elseif ($better) { 'ok' } else { 'bad' })) }
+    }
+    $script:BenchShare = @{ Base = $base; Now = $now; FpsP = $fpsP; LowP = $lowP; Game = $now.Game; Lat0 = $bLat[0]; Lat1 = $bLat[1] }
+    @(@{ k = 'notes'; o = @(@{ t = $head; d = $verdict; tone = $(if ($good) { 'ok' } elseif ($bad) { 'bad' } else { 'warn' }); big = $true }) },
+        (WTable @('', "$($base.Label)", "$($now.Label)", 'Cambio') @($rows) 'r'),
+        (WCtl '' @(WBtn 'bShare' 'Compartir resultado (imagen)')))
+}
+function Start-Bench {
+    $b = Get-WebBench; if (-not $b.Game) { return }
+    if ($script:BenchSync -and $script:BenchSync.State -in @('wait', 'countdown', 'capture', 'analyze')) { return }
+    if (Test-Path $PmPath) {
+        $sig = Get-AuthenticodeSignature $PmPath
+        if ($sig.Status -ne 'Valid' -or "$($sig.SignerCertificate.Subject)" -notmatch '^CN=Intel Corporation,') { Remove-Item $PmPath -Force -ErrorAction SilentlyContinue; Log '· PresentMon no tenía una firma válida de Intel: se vuelve a descargar' }
+    }
+    if (-not (Test-Path $PmPath)) {
+        $b.Busy = $true; $b.Tone = ''; $b.St = 'Descargando PresentMon (menos de 1 MB) desde el GitHub oficial de Intel y comprobando su firma...'; Send-WebPanel 'benchmark'
+        Start-Async $PmDownloadWork @($ToolsDir) {
+            param($r)
+            $b = $script:WebBench; $b.Busy = $false
+            if (-not $r -or $r.Error) { $b.St = "No se pudo descargar PresentMon: $($r.Error)"; $b.Tone = 'warn'; Log "✗ PresentMon: $($r.Error)"; Send-WebPanel 'benchmark'; return }
+            Log "✓ PresentMon $($r.Version) descargado y verificado (firma de Intel)"; Start-Bench
+        }
+        return
+    }
+    $b.Tone = ''; $b.RunSeconds = $b.Seconds; $b.Big = '···'
+    $script:BenchSync = [hashtable]::Synchronized(@{ State = 'wait'; Cancel = $false; Count = 0; Start = $null })
+    Log "Benchmark: esperando a $($GameDefById[$b.Game].Name) ($($b.Seconds) s)"
+    if (-not $script:BenchTimer) {
+        $script:BenchTimer = New-Object Windows.Threading.DispatcherTimer; $script:BenchTimer.Interval = [TimeSpan]::FromMilliseconds(250)
+        $script:BenchTimer.Add_Tick({ Update-BenchStatus })
+    }
+    $script:BenchLastState = ''; $script:BenchLastBig = $null; $script:BenchTimer.Start()
+    $exes = [string[]]$GameDefById[$b.Game].Exes
+    Start-Async $BenchWork @($script:BenchSync, $PmPath, $exes, $b.Seconds, (Join-Path $ToolsDir 'ultima-medicion.csv'), "$BenchAnalyze") { param($r) Finish-Bench $r }
+    Update-BenchStatus
+}
+function Update-BenchStatus {
+    $s = $script:BenchSync; $b = $script:WebBench; if (-not $s -or -not $b) { return }
+    switch ($s.State) {
+        'wait' { $b.St = "Esperando a que abras $($GameDefById[$b.Game].Name)... Puedes minimizar esta ventana: la medición empezará sola."; $b.Big = '···' }
+        'countdown' { if ($script:BenchLastState -ne 'countdown') { [System.Media.SystemSounds]::Beep.Play() }; $b.St = 'Juego detectado. Ponte en la escena que quieras medir: la medición empieza en unos segundos.'; $b.Big = "$($s.Count)" }
+        'capture' {
+            if ($script:BenchLastState -ne 'capture') { [System.Media.SystemSounds]::Exclamation.Play() }
+            $b.St = 'Midiendo... juega con normalidad y no salgas del juego hasta oír el aviso.'; $b.Big = "$([math]::Max(0, $b.RunSeconds - [int]((Get-Date) - $s.Start).TotalSeconds)) s" }
+        'analyze' { $b.St = 'Analizando los fotogramas...'; $b.Big = '···' }
+    }
+    $key = "$($s.State)|$($b.Big)"
+    if ($key -ne $script:BenchLastBig) { $script:BenchLastBig = $key; Send-WebPanel 'benchmark' }
+    $script:BenchLastState = $s.State
+}
+function Finish-Bench($r) {
+    if ($script:BenchTimer) { $script:BenchTimer.Stop() }
+    $b = $script:WebBench; if ($script:BenchSync) { $script:BenchSync.State = 'done' }
+    if (-not $r -or $r.Cancelled) { $b.St = 'Medición cancelada.'; $b.Tone = ''; Send-WebPanel 'benchmark'; return }
+    if ($r.Error) { $b.St = "No se pudo medir: $($r.Error)"; $b.Tone = 'warn'; Log "✗ Benchmark: $($r.Error)"; Send-WebPanel 'benchmark'; return }
+    $run = [ordered]@{ Id = [guid]::NewGuid().ToString(); Date = (Get-Date).ToString('yyyy-MM-dd HH:mm'); Game = $b.Game; GameName = $GameDefById[$b.Game].Name
+        Label = $(if ("$($b.Label)".Trim()) { (Tr "$($b.Label)".Trim()) } else { 'Medición' }); Mode = "$((Get-ModeState).current)"; Applied = @($script:Tweaks | Where-Object Applied).Count }
+    foreach ($k in $r.Keys) { $run[$k] = $r[$k] }
+    Save-BenchRuns (@(Get-BenchRuns) + @([pscustomobject]$run))
+    [System.Media.SystemSounds]::Asterisk.Play()
+    [void](Show-Toast 'Miki Tweaks' ("Medición terminada: {0} FPS medios, {1} en el 1 % más bajo" -f (Format-Num $r.AvgFps), (Format-Num $r.Low1)))
+    $b.St = '✓ Medición guardada. Aplica ajustes y vuelve a medir con la misma escena para ver la diferencia.'; $b.Tone = 'ok'; $b.Base = $null
+    Log ("✓ Benchmark {0}: {1} FPS medios, 1 % bajos {2}, latencia {3} ms" -f $run.GameName, (Format-Num $r.AvgFps), (Format-Num $r.Low1), (Format-Num $r.Latency '0.0'))
+    $b.Label = 'Después de los ajustes'
+    Show-AppToast 'Medición guardada'
+    Update-NextSteps; Send-WebPanel 'benchmark'
+}
+function Render-BenchResults { Send-WebPanel 'benchmark' }
+
+# ---- Acciones de la fase 3 ----
+function Invoke-WebAct3($key, $a, $v) {
+    switch ($a) {
+        'connGo' { Start-WebConn }
+        'bloatGo' { Start-WebBloat; $key = 'nettools' }
+        'routeGo' { Start-WebRoute; $key = 'nettools' }
+        'routeSel' { $i = 0; if ([int]::TryParse("$v", [ref]$i) -and $i -ge 0 -and $i -lt $ConnTargets.Count) { (Get-WebNet).Route.Sel = $i }; return $true }
+        'fw' { $i = 0; if ([int]::TryParse("$v", [ref]$i) -and $i -ge 0 -and $i -lt @($script:WebFw).Count -and "$($script:WebFw[$i])" -match '^https://') { Start-Process "$($script:WebFw[$i])" }; return $true }
+        'pollGo' { Start-PollTest; return $true }
+        'bios' { $f = $script:Facts; Start-Process ('https://www.google.com/search?q=' + [uri]::EscapeDataString("$($f.Maker) $($f.Model) BIOS download support")); return $true }
+        'repair' { Start-RepairWindows; return $true }
+        'bGame' { if ($GameDefById.ContainsKey("$v") -and -not ($script:BenchSync -and $script:BenchSync.State -in @('wait', 'countdown', 'capture', 'analyze'))) { Select-BenchGame "$v"; (Get-WebBench).St = $null } }
+        'bDur' { if ("$v" -in '30', '60', '120') { (Get-WebBench).Seconds = [int]"$v" }; return $true }
+        'bLabel' { (Get-WebBench).Label = ("$v" -replace '[\x00-\x1F]', '').Trim(); if ((Get-WebBench).Label.Length -gt 40) { (Get-WebBench).Label = (Get-WebBench).Label.Substring(0, 40) }; return $true }
+        'bStart' { Start-Bench; return $true }
+        'bCancel' { if ($script:BenchSync) { $script:BenchSync.Cancel = $true; (Get-WebBench).St = 'Cancelando...'; Send-WebPanel 'benchmark' }; return $true }
+        'bBase' { (Get-WebBench).Base = "$v" }
+        'bShare' { Invoke-Safe 'compartir resultado' { [void](Export-BenchShare) }; return $true }
+        'bDel' { Save-BenchRuns @(Get-BenchRuns | Where-Object { "$($_.Id)" -ne "$v" }); Log 'Medición borrada del historial'; (Get-WebBench).Base = $null }
+        default { return $false }
+    }
+    Send-WebPanel $key
+    return $true
+}
+
+# ---- Acciones de los paneles ----
+function Invoke-WebAct($key, $a, $v) {
+    switch ($a) {
+        # Modos
+        'mode' { if ($ModeDefs.ContainsKey("$v")) { Invoke-WebMode "$v" } }
+        'auto' { try { Set-AutoMode ([bool]$v); Log $(if ($v) { '✓ Cambio automático de modo activado' } else { '↺ Cambio automático de modo desactivado' }) } catch { Log "✗ Cambio automático: $($_.Exception.Message)" } }
+        'watch' { try { Set-GameWatch ([bool]$v); Show-AppToast $(if ($v) { 'Modo Juego automático activado' } else { 'Modo Juego automático desactivado' }) $(if ($v) { 'ok' } else { 'info' }) } catch { Log "✗ Modo Juego automático: $($_.Exception.Message)" } }
+        'closeApp' {
+            $k = "$($v.id)"; if (-not $CloseApps.Contains($k)) { return }
+            $cur = @(Get-Setting 'closeOnGame' @() | Where-Object { $_ -and $_ -ne $k }); if ($v.on) { $cur += $k }
+            Set-Setting 'closeOnGame' @($cur); Log "Modo Juego cerrará: $(if ($cur.Count) { ($cur | ForEach-Object { $CloseApps[$_] }) -join ', ' } else { 'nada' })"
+        }
+        'closeNow' { Close-GameNuisances; Show-AppToast 'Programas marcados cerrados' }
+        'pauseDl' { Set-Setting 'pauseDownloads' ([bool]$v); Log "Pausar descargas al jugar: $(if ($v) { 'activado' } else { 'desactivado' })" }
+        # Ajustes
+        'setup' { Show-AppToast 'El asistente del perfil todavía está en la versión clásica.' 'info' }
+        'restorePoint' { Set-Setting 'restorePoint' ([bool]$v); Log "Ajuste: punto de restauración antes de aplicar $(if ($v) { 'activado' } else { 'desactivado' })" }
+        'restoreNow' {
+            Send-Web @{ type = 'busy'; title = (Tr 'Creando punto de restauración...'); sub = (Tr 'Tarda unos segundos.') }; DoEvents
+            $ok = $true
+            try { Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue; Checkpoint-Computer -Description 'Miki Tweaks (manual)' -RestorePointType MODIFY_SETTINGS -WarningAction SilentlyContinue; Log '✓ Punto de restauración creado' }
+            catch { $ok = $false; Log "✗ Punto de restauración: $($_.Exception.Message)" }
+            Send-Web @{ type = 'done'; ok = $ok; title = (Tr $(if ($ok) { 'Punto de restauración creado' } else { 'No se pudo crear' })); sub = (Tr 'Windows crea como máximo uno cada 24 horas.'); reboot = $false; delta = 0 }
+        }
+        'undoAll' { foreach ($t in @(Get-WebUndoAll)) { $t.Want = $false }; $script:ApplyLabel = 'Deshacer todos los cambios'; Invoke-WebApply }
+        'saveProfile' { Save-Profile }
+        'loadProfile' { Load-Profile }
+        'accent' { if ($WebAccents.Contains("$v")) { Set-Setting 'accent' "$v"; Send-Web @{ type = 'accent'; hex = $WebAccents["$v"] } } }
+        'lang' {
+            $new = "$v"; if ($new -notin 'auto', 'es', 'en' -or $new -eq "$(Get-Setting 'lang' 'auto')") { return }
+            Set-Setting 'lang' $new; Log "Idioma: $new"
+            if ($env:FT_TEST -eq '1') { return }
+            Show-AppToast 'Reiniciando para cambiar el idioma... / Restarting to change the language...' 'ok'
+            $t = New-Object Windows.Threading.DispatcherTimer; $t.Interval = [TimeSpan]::FromMilliseconds(900)
+            $t.Add_Tick({ param($ts, $te) $ts.Stop(); try { Open-MainApp } catch {}; $script:WebWin.Close() })
+            $t.Start()
+        }
+        'tray' { try { Set-TrayIcon ([bool]$v); Log $(if ($v) { '✓ Icono en la bandeja activado' } else { '↺ Icono en la bandeja desactivado' }) } catch { Log "✗ Icono en la bandeja: $($_.Exception.Message)" } }
+        'weekly' { try { Set-WeeklyCheck ([bool]$v); Log $(if ($v) { '✓ Aviso semanal activado (sábados a las 18:00)' } else { '↺ Aviso semanal desactivado' }) } catch { Log "✗ Aviso semanal: $($_.Exception.Message)" } }
+        'weeklyTest' {
+            if ($script:WebWeeklyBusy) { return }
+            $script:WebWeeklyBusy = $true; Send-WebPanel 'ajustes'
+            $work = [scriptblock]::Create("`$AppVersion = '$AppVersion'; `$UpdateUrlDefault = '$UpdateUrlDefault'; " + 'return ,@(& {' + (Get-Command Get-WeeklyStatus).Definition + '})')
+            Start-Async $work $null {
+                param($r)
+                $script:WebWeeklyBusy = $false
+                $m = @($r | Where-Object { $_ })
+                $txt = if ($m.Count) { ($m -join ' · ') + '.' } else { 'Todo al día: driver y Windows actualizados.' }
+                if (-not (Show-Toast 'Miki Tweaks' $txt)) { Show-AppToast $txt 'info' }
+                Log "Aviso de prueba: $txt"; Send-WebPanel 'ajustes'
+            }
+        }
+        'export' { Export-Report }
+        'appCheck' { Start-UpdateCheck }
+        'appUpdate' { Start-UpdateInstall }
+        'copyReport' { Copy-ErrorReport }
+        'openData' { Start-Process explorer.exe $DataDir }
+        'web' { if ($ProjectUrlDefault -match '^https://') { Start-Process $ProjectUrlDefault } }
+        'support' { if ($SupportUrlDefault -match '^https://') { Start-Process $SupportUrlDefault } }
+        # Historial
+        'undoBatch' {
+            $x = @(Get-ChangeHistory) | Where-Object { "$($_.Id)" -eq "$v" } | Select-Object -First 1; if (-not $x) { return }
+            $byId = @{}; foreach ($t in $script:Tweaks) { $byId[$t.Id] = $t }
+            $undo = @(Get-WebBatchUndo $x $byId); if (-not $undo.Count) { return }
+            foreach ($t in $undo) { $t.Want = $false }
+            $script:ApplyLabel = 'Deshacer una tanda anterior'; Invoke-WebApply
+        }
+        # Caché
+        'cacheSel' { $sel = Get-WebCacheSel; if ($sel.ContainsKey("$($v.id)") -and -not $script:WebCacheBusy) { $sel["$($v.id)"] = [bool]$v.on } }
+        'clean' { Start-CacheClean; return }
+        'rescan' { if (-not $script:WebCacheBusy) { $script:WebCacheState = $null; Start-CacheScan } }
+        # Actualizaciones (solo enlaces https: la dirección viene de la web de NVIDIA y la app corre como admin)
+        'drvOpen' { $url = "$($script:WebUpd.DrvUrl)"; if ($url -match '^https://') { Start-Process $url; Log "Abierta la descarga: $url" }; return }
+        'drvCheck' { Start-DriverCheck; return }
+        'wuSearch' { if (-not $script:WebUpd.WuBusy -and -not $script:WuBusy) { Start-WuSearch }; return }
+        'wuInstall' { if (-not $script:WuBusy) { Start-WuInstall }; return }
+        'wuOpen' { Start-Process 'ms-settings:windowsupdate'; return }
+        default { [void](Invoke-WebAct3 $key $a $v); return }
+    }
+    Send-WebPanel $key
 }
 
 # ---------- Ventana ----------

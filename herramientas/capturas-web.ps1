@@ -1,8 +1,8 @@
-# Capturas de la interfaz web (WebView2) de Miki Tweaks, sin admin y sin tocar el sistema.
+﻿# Capturas de la interfaz web (WebView2) de Miki Tweaks, sin admin y sin tocar el sistema.
 # Uso (desde la raíz del repo):
 #   powershell -STA -File .\herramientas\capturas-web.ps1 -Out <carpeta> [-Lang es|en] [-Steps 'wait:1500;shot:bienvenida;facts;wait:2500;shot:inicio']
 # Pasos: wait:<ms> · shot:<nombre> · facts (carga herramientas\facts.xml como si acabara el escaneo) · goto:<sección> · js:<código> · size:<ancho>x<alto>
-param([string]$Out, [ValidateSet('es', 'en')][string]$Lang = 'es', [switch]$Qa, [string]$Steps = 'wait:1800;shot:bienvenida;facts;wait:2600;shot:inicio;goto:Windows;wait:1600;shot:windows')
+param([string]$Out, [ValidateSet('es', 'en')][string]$Lang = 'es', [switch]$Qa, [switch]$Bench, [string]$Steps = 'wait:1800;shot:bienvenida;facts;wait:2600;shot:inicio;goto:Windows;wait:1600;shot:windows')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot
 $facts = Join-Path $PSScriptRoot 'facts.xml'
@@ -14,6 +14,17 @@ New-Item -ItemType Directory -Force (Join-Path $iso 'MikiTweaks') | Out-Null
 @{ lang = $Lang; restorePoint = $false; perfil = @{ uses = @('competitivo'); priority = 'rendimiento'; battery = 'enchufado'; type = 'portatil' } } | ConvertTo-Json -Depth 4 |
     Set-Content (Join-Path $iso 'MikiTweaks\ajustes.json') -Encoding UTF8
 @{ current = 'juego' } | ConvertTo-Json | Set-Content (Join-Path $iso 'MikiTweaks\modo.json') -Encoding UTF8
+if ($Bench) {
+    # Dos mediciones inventadas (solo para ver la página del Benchmark en las capturas)
+    $rnd = New-Object Random 7
+    $mk = { param($id, $date, $label, $fps, $low)
+        $ft = 1000 / $fps
+        [ordered]@{ Id = $id; Date = $date; Game = 'fortnite'; GameName = 'Fortnite'; Label = $label; Mode = 'juego'; Applied = 60; AvgFps = $fps; Low1 = $low; Low01 = [math]::Round($low * 0.8)
+            InputLat = 18.4; Latency = 12.1; StutPerMin = 1.2; Sd = 0.9; Frames = $fps * 60; Seconds = 60; AvgFt = $ft; P99Ft = 1000 / $low; GpuBound = 72; PresentMode = 'Hardware: Independent Flip'
+            Graph = @(1..120 | ForEach-Object { [math]::Round($ft + $rnd.NextDouble() * 0.8 + $(if ($_ % 37 -eq 0) { 4 } else { 0 }), 2) }) } }
+    ConvertTo-Json -Depth 5 -InputObject @((& $mk 'a1' '2026-12-01 20:10' 'Antes de los ajustes' 212 148), (& $mk 'a2' '2026-12-02 21:30' 'Después de los ajustes' 236 171)) |
+        Set-Content (Join-Path $iso 'MikiTweaks\benchmarks.json') -Encoding UTF8
+}
 $env:LOCALAPPDATA = $iso
 $env:COMPUTERNAME = 'MI-PC'
 $env:FT_TEST = '1'; $env:MT_WEB = '1'; $env:MT_REPO = $repo

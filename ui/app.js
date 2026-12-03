@@ -19,7 +19,7 @@ const STR = ["Escanear mi PC", "Juegos compatibles", "Modo", "Preparando...", "D
   "● Se aplicará", "● Se revertirá", "✓ Activo", "✓ Ya estaba así", "Desactivado", "Ya estaba así antes de usar la app", "Opcional", "Requiere reinicio", "Solo Windows {0}",
   "alto", "medio", "bajo", "Dentro del juego · revísalo en sus ajustes", "Recomendados", "Opcionales · tienen alguna contrapartida",
   "Esta sección todavía está en la versión clásica", "Se está pasando al nuevo diseño. Mientras tanto puedes usarla abriendo la app sin el modo de prueba.",
-  "Escaneo completado", "Más tarde", "CPU", "GPU", "RAM", "Pantalla", "Windows", "Buscar en esta sección", "Ningún ajuste coincide con la búsqueda."];
+  "Escaneo completado", "Más tarde", "Activar", "Modo activo", "Activo", "Sí, continuar", "Cancelar", "Midiendo...", "CPU", "GPU", "RAM", "Pantalla", "Windows", "Buscar en esta sección", "Ningún ajuste coincide con la búsqueda."];
 
 function translateStatic() {
   document.querySelectorAll("[data-t]").forEach(n => { if (!n.dataset.src) n.dataset.src = n.textContent; n.textContent = T(n.dataset.src); });
@@ -102,6 +102,10 @@ function showGroup(g) {
 function go(key) {
   if (!S.groupOf[key]) key = "resumen";
   S.cur = key; S.groupLast[S.groupOf[key]] = key; S.query = "";
+  $("left").classList.remove("still"); $("main").classList.remove("still");
+  send({ cmd: "nav", key });
+  if (key !== "resumen" && !S.cats[key]) send({ cmd: "panel", key });
+  if (EXTRA[key]) send({ cmd: "panel", key: EXTRA[key] });
   markNav(); renderLeft(); renderMain();
   $("main").scrollTop = 0;
 }
@@ -129,6 +133,7 @@ function renderLeft() {
   const sec = S.sec[key] || [key, ""];
   L.appendChild(el("h1", "sec", `<span class="mask"><span>${esc(sec[0])}</span></span>`));
   if (sec[1]) L.appendChild(el("p", "fade", esc(sec[1]))).style.animationDelay = ".2s";
+  if (!S.cats[key]) panelHero(L, key);
   const all = S.order.filter(id => S.tweaks[id].cat === key);
   if (S.cats[key] && all.length) {
     const odo = odometer(2, true); odo.style.marginTop = "26px"; L.appendChild(odo);
@@ -168,7 +173,7 @@ function renderMain() {
   const M = $("main"); M.innerHTML = "";
   if (S.cur === "resumen") return renderHome(M);
   if (S.cats[S.cur]) return renderCategory(M, S.cur);
-  M.appendChild(el("div", "empty", `<b>${esc(T("Esta sección todavía está en la versión clásica"))}</b>${esc(T("Se está pasando al nuevo diseño. Mientras tanto puedes usarla abriendo la app sin el modo de prueba."))}`));
+  renderPanel(M, S.cur);
 }
 
 function renderHome(M) {
@@ -247,6 +252,193 @@ function renderCategory(M, key) {
     M.appendChild(el("h2", "gap", esc(T("Dentro del juego · revísalo en sus ajustes"))));
     M.appendChild(el("div", "tips", c.tips.map(x => `<div>${esc(x)}</div>`).join("") + `<p>${esc(c.tipsNote)}</p>`));
   }
+  if (EXTRA[key]) { const box = el("div"); box.id = "extra"; M.appendChild(box); renderPanel(box, EXTRA[key]); }
+}
+
+// ---------- paneles (Modos, Ajustes, Historial, Registro, Caché, Actualizaciones) ----------
+// PowerShell manda la lista de bloques; aquí solo se pintan. Los botones devuelven {cmd:"act", key, a, v}.
+S.panels = {};
+const act = (key, a, v) => send({ cmd: "act", key, a, v });
+function renderPanel(M, key) {
+  const p = S.panels[key];
+  if (!p) return;   // ya se ha pedido: llega enseguida
+  if (p.none) { M.appendChild(el("div", "empty", `<b>${esc(T("Esta sección todavía está en la versión clásica"))}</b>${esc(T("Se está pasando al nuevo diseño. Mientras tanto puedes usarla abriendo la app sin el modo de prueba."))}`)); return; }
+  let d = 0.1;
+  const next = () => (d = Math.min(d + 0.035, 0.5));
+  p.blocks.forEach((b, i) => {
+    if (b.k === "h") M.appendChild(el("h2", i ? "gap" : null, esc(b.t)));
+    else if (b.k === "note") M.appendChild(el("div", "note" + (b.tone ? " st " + b.tone : "") + (b.big ? " hl" : ""), esc(b.t)));
+    else if (b.k === "log") { const L = el("div", "logbox"); L.id = "logbox"; L.textContent = b.txt; M.appendChild(L); }
+    else if (b.k === "mode") {
+      let g = M.lastElementChild; if (!g || !g.classList.contains("mgrid")) { g = el("div", "mgrid"); M.appendChild(g); }
+      g.appendChild(modeCard(key, b, next()));
+    }
+    else if (b.k === "row") M.appendChild(panelRow(key, b, next()));
+    else renderBlock3(M, key, b, next());
+  });
+  if (key === "registro") requestAnimationFrame(() => { M.scrollTop = M.scrollHeight; });
+}
+function modeCard(key, b, delay) {
+  const c = el("div", "mc" + (b.on ? " on" : ""));
+  c.style.animationDelay = delay + "s";
+  c.innerHTML = `<div class="mt"><b>${esc(b.t)}</b>${b.on ? `<span>${esc(T("Activo"))}</span>` : ""}</div><p>${esc(b.d)}</p>
+    <ul>${(b.items || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul><div class="bx"></div>`;
+  const btn = el("button", b.on ? "ghost" : "go small", b.on ? esc(T("Modo activo")) : `<span>${esc(T("Activar"))}</span><span class="ar">→</span>`);
+  btn.disabled = !!b.on; btn.onclick = () => act(key, "mode", b.id);
+  c.querySelector(".bx").appendChild(btn);
+  return c;
+}
+function panelRow(key, b, delay) {
+  const r = el("div", "pr");
+  r.style.animationDelay = delay + "s";
+  const pt = el("div", "pt", `<b>${esc(b.t)}${b.pill ? `<em class="pill ${esc(b.pill.tone || "")}">${esc(b.pill.t)}</em>` : ""}</b>${b.d ? `<small>${esc(b.d)}</small>` : ""}${(b.ps || []).map(x => `<small>${esc(x)}</small>`).join("")}${b.st ? `<div class="st ${esc(b.tone || "")}">${esc(b.st)}</div>` : ""}`);
+  if (b.items && b.items.length) pt.appendChild(el("div", "pl", b.items.map(x => `<div class="${esc(x.s || "")}"><i></i><span>${esc(x.t)}${x.s === "opt" ? `<em>${esc(T("Opcional"))}</em>` : ""}</span></div>`).join("")));
+  if (b.chk) {
+    const box = el("div", "chks");
+    b.chk.o.forEach(o => {
+      const k = el("button", "ck" + (o.on ? " on" : ""), `${esc(o.t)}${o.l ? `<em>${esc(o.l)}</em>` : ""}`);
+      k.onclick = () => { o.on = !o.on; k.classList.toggle("on", o.on); act(key, b.chk.a, { id: o.v, on: o.on }); };
+      box.appendChild(k);
+    });
+    pt.appendChild(box);
+  }
+  r.appendChild(pt);
+  const ctl = el("div", "pctl");
+  (b.c || []).forEach(c => ctl.appendChild(control(key, c)));
+  r.appendChild(ctl);
+  return r;
+}
+function control(key, c) {
+  if (c.k === "btn") {
+    const b = el("button", c.p ? "go small" : "ghost", c.p ? `<span>${esc(c.t)}</span>` : esc(c.t));
+    b.disabled = !!c.off;
+    b.onclick = async () => { if (c.ask && !(await ask(c.ask))) return; act(key, c.a, c.v); };
+    return b;
+  }
+  if (c.k === "tg") {
+    const b = el("button", "tg" + (c.on ? " on" : "")); b.disabled = !!c.off; b.setAttribute("aria-pressed", !!c.on);
+    b.onclick = () => { c.on = !c.on; b.classList.toggle("on", c.on); b.setAttribute("aria-pressed", c.on); act(key, c.a, c.v != null ? { id: c.v, on: c.on } : c.on); };
+    return b;
+  }
+  if (c.k === "seg") {
+    const s = el("div", "seg");
+    c.o.forEach(o => {
+      const b = el("button", o.v === c.v ? "on" : "", esc(o.t));
+      b.onclick = () => { if (o.v === c.v) return; c.v = o.v; s.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); act(key, c.a, o.v); };
+      s.appendChild(b);
+    });
+    return s;
+  }
+  if (c.k === "sw") {
+    const s = el("div", "sws");
+    c.o.forEach(o => {
+      const b = el("button", "sw" + (o.v === c.v ? " on" : "")); b.style.background = o.hex; b.title = o.t; b.setAttribute("aria-label", o.t);
+      b.onclick = () => { c.v = o.v; s.querySelectorAll(".sw").forEach(x => x.classList.toggle("on", x === b)); document.documentElement.style.setProperty("--or", o.hex); act(key, c.a, o.v); };
+      s.appendChild(b);
+    });
+    return s;
+  }
+  if (c.k === "size") { const s = el("span", "sz" + (c.big ? " big" : ""), esc(c.t)); if (c.id) s.id = "c-" + c.id; return s; }
+  if (c.k === "input") {
+    const i = el("input", "inp"); i.value = c.v || ""; i.maxLength = c.max || 60; i.spellcheck = false;
+    i.onchange = () => act(key, c.a, i.value); i.onkeydown = e => { if (e.key === "Enter") i.blur(); };
+    return i;
+  }
+  return el("span");
+}
+function panelHero(L, key) {
+  const p = S.panels[key], h = p && p.hero; if (!h) return;
+  if (typeof h.n === "number") {
+    const odo = odometer(Math.max(2, String(h.n).length), true); odo.style.marginTop = "26px"; L.appendChild(odo);
+    requestAnimationFrame(() => odo.set(h.n, h.of || ""));
+  } else if (h.txt != null) {
+    L.appendChild(el("div", "htxt" + (String(h.txt).length > 6 ? " long" : ""), `<span class="mask"><span>${esc(h.txt)}</span></span>`));
+  }
+  if (h.l) L.appendChild(el("div", "lbl", esc(h.l)));
+  if (h.sub) L.appendChild(el("p", "fade", esc(h.sub))).style.animationDelay = ".25s";
+  if (h.btns && h.btns.length) { const w = el("div", "hbtns"); h.btns.forEach(c => w.appendChild(control(key, c))); L.appendChild(w); }
+}
+// Confirmación dentro de la propia ventana (sin cuadros de Windows)
+function ask(text) {
+  return new Promise(res => {
+    $("ovIcon").className = "ovicon warn"; $("ovIcon").innerHTML = '<svg viewBox="0 0 44 44"><path d="M22 12v13M22 31v1"/></svg>';
+    $("ovTitle").textContent = text; $("ovSub").textContent = ""; $("ovLog").innerHTML = "";
+    $("ovBtns").classList.add("hide"); $("ovAsk").classList.remove("hide"); ov.classList.add("on");
+    const end = v => { $("ovAsk").classList.add("hide"); ov.classList.remove("on"); $("btnYes").onclick = $("btnNo").onclick = null; res(v); };
+    $("btnYes").onclick = () => end(true); $("btnNo").onclick = () => end(false);
+  });
+}
+function onPanel(m) {
+  const old = S.panels[m.key];
+  if (old && JSON.stringify(old) === JSON.stringify(m)) return;
+  S.panels[m.key] = m;
+  if (EXTRA[S.cur] === m.key) { const box = $("extra"); if (box) { box.classList.toggle("still", !!old); box.innerHTML = ""; renderPanel(box, m.key); } return; }
+  if (S.cur !== m.key) return;
+  // si ya se veía, se repinta sin repetir las animaciones de entrada
+  const still = !!old;
+  const M = $("main"), top = M.scrollTop;
+  $("left").classList.toggle("still", still); M.classList.toggle("still", still);
+  renderLeft(); renderMain();
+  if (still && m.key !== "registro") M.scrollTop = top;
+}
+
+// ---------- bloques de la fase 3: cifras, gráficas, tablas, notas, filas de controles, ajustes y monitor en vivo ----------
+const EXTRA = { Red: "nettools" };   // secciones de ajustes con herramientas debajo
+function renderBlock3(M, key, b, delay) {
+  if (b.k === "stats") {
+    const w = el("div", "stats"); w.style.gridTemplateColumns = `repeat(${b.o.length}, minmax(0, 1fr))`;
+    b.o.forEach((s, i) => { const t = el("div", "stat " + esc(s.tone || ""), `<span>${esc(s.l)}</span><b>${esc(s.v)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ""}`); t.style.animationDelay = (delay + i * 0.05) + "s"; w.appendChild(t); });
+    M.appendChild(w); return true;
+  }
+  if (b.k === "graph") {
+    const W = 760, H = 140, n = b.pts.length, mx = b.max || Math.max(...b.pts) * 1.2;
+    const pts = b.pts.map((v, i) => `${(W * i / (n - 1)).toFixed(1)},${(H - Math.min(H - 2, (H - 6) * v / mx)).toFixed(1)}`).join(" ");
+    const ay = (H - (H - 6) * b.avg / mx).toFixed(1);
+    const g = el("div", "graph", `<small>${esc(b.t)}</small><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" x2="${W}" y1="${ay}" y2="${ay}" class="avg"/><polyline points="${pts}"/></svg>`);
+    M.appendChild(g); return true;
+  }
+  if (b.k === "table") {
+    const tb = el("table", "tbl" + (b.al === "r" ? " r" : ""));
+    tb.innerHTML = `<thead><tr>${b.cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>`;
+    const body = el("tbody");
+    b.rows.forEach(r => {
+      const tr = el("tr", null, r.c.map((c, i) => `<td class="${esc((r.tone || [])[i] || "")}">${esc(c)}</td>`).join(""));
+      if (r.del) { const td = el("td", "del"), x = el("button", "x", '<svg viewBox="0 0 12 12"><path d="M2.5 3.5h7M5 3.5V2h2v1.5M3.5 3.5l.5 7h4l.5-7"/></svg>'); x.title = r.del.t || ""; x.setAttribute("aria-label", r.del.t || ""); x.onclick = () => act(key, r.del.a, r.del.v); td.appendChild(x); tr.appendChild(td); }
+      body.appendChild(tr);
+    });
+    tb.appendChild(body); M.appendChild(tb); return true;
+  }
+  if (b.k === "notes") {
+    b.o.forEach(n => M.appendChild(el("div", "diag " + (n.tone === "bad" ? "warn bad" : (n.tone || "info")) + (n.big ? " hl" : ""), `<i></i><div><b>${esc(n.t)}</b>${n.d ? `<small>${esc(n.d)}</small>` : ""}</div>`)));
+    return true;
+  }
+  if (b.k === "ctl") {
+    const r = el("div", "ctlrow", b.l ? `<span>${esc(b.l)}</span>` : "<span></span>"), box = el("div");
+    b.c.forEach(c => box.appendChild(control(key, c))); r.appendChild(box); M.appendChild(r); return true;
+  }
+  if (b.k === "tweaks") { b.ids.forEach(id => { if (S.tweaks[id]) M.appendChild(tweakRow(S.tweaks[id], delay)); }); return true; }
+  if (b.k === "mon") {
+    const w = el("div", "mon"); w.id = "mon";
+    b.tiles.forEach(t => w.appendChild(el("div", "mt", `<span>${esc(t.l)}</span><b data-v="${t.id}">…</b><small data-s="${t.id}">&nbsp;</small><svg viewBox="0 0 200 40" preserveAspectRatio="none"><polyline data-l="${t.id}"/></svg>`)));
+    M.appendChild(w); if (S.monLast) monUpdate(S.monLast); return true;
+  }
+  if (b.k === "top") { const t = el("div", "top"); t.id = "monTop"; t.textContent = T("Midiendo..."); M.appendChild(t); return true; }
+  return false;
+}
+// Datos del monitor (llegan cada segundo mientras está abierta la página)
+const MONH = {};
+function monUpdate(m) {
+  S.monLast = m;
+  Object.entries(m.v || {}).forEach(([id, d]) => {
+    if (typeof d.n === "number") { const h = MONH[id] || (MONH[id] = []); if (m !== S.monDrawn) { h.push(d.n); if (h.length > 60) h.shift(); } }
+    const V = document.querySelector(`[data-v="${id}"]`); if (!V) return;
+    V.textContent = d.v; V.className = d.tone || ""; document.querySelector(`[data-s="${id}"]`).textContent = d.s || "";
+    const h = MONH[id] || [], mx = d.max || Math.max(1, ...h) * 1.2;
+    document.querySelector(`[data-l="${id}"]`).setAttribute("points", h.map((v, i) => `${(200 * (i + 60 - h.length) / 59).toFixed(1)},${(40 - Math.min(39, 38 * v / mx)).toFixed(1)}`).join(" "));
+  });
+  S.monDrawn = m;
+  const top = $("monTop");
+  if (top && m.top && m.top.length) top.innerHTML = m.top.map(x => `<div><span>${esc(x.t)}</span><b>${esc(x.v)}</b></div>`).join("");
 }
 
 // ---------- pendientes ----------
@@ -368,7 +560,15 @@ host && host.addEventListener("message", e => {
       else renderLeft();
       break;
     case "busy": busy(m); break;
-    case "log": if (ov.classList.contains("on")) logLine(m.line); break;
+    case "log":
+      if (ov.classList.contains("on")) logLine(m.line);
+      if (S.panels.registro && S.panels.registro.blocks[0]) { const b = S.panels.registro.blocks[0], ts = new Date().toTimeString().slice(0, 8); b.txt = (/^\[/.test(b.txt || "") ? b.txt + "\n" : "") + "[" + ts + "] " + m.line; const L = $("logbox"); if (L && S.cur === "registro") { L.textContent = b.txt; $("main").scrollTop = $("main").scrollHeight; } }
+      break;
+    case "panel": onPanel(m); break;
+    case "mon": monUpdate(m); break;
+    case "set": { const x = $("c-" + m.id); if (x) x.textContent = m.t; } break;
+    case "next": if (S.home) { S.home.next = m.next; if (S.cur === "resumen") { $("main").classList.add("still"); renderMain(); } } break;
+    case "accent": document.documentElement.style.setProperty("--or", m.hex); break;
     case "done": done(m); break;
     case "modes":
       modeChip(m.chip);
@@ -384,6 +584,10 @@ host && host.addEventListener("message", e => {
 function modeChip(c) { const ch = $("modeChip"); ch.classList.toggle("hide", !c); if (c) $("modeChipText").textContent = c; }
 
 window.addEventListener("resize", () => { markNav(); });
+window.addEventListener("keydown", e => {
+  if (e.key === "F5") { e.preventDefault(); if ($("vResults").classList.contains("on") && !ov.classList.contains("on")) send({ cmd: "scan" }); }
+  else if (e.key === "Escape" && ov.classList.contains("on")) { if (!$("ovAsk").classList.contains("hide")) $("btnNo").click(); else if (!$("ovBtns").classList.contains("hide")) $("btnLater").click(); }
+});
 document.fonts.ready.then(() => { markNav(); });
 const statics = [...document.querySelectorAll("[data-t]")].map(n => n.textContent);
 send({ cmd: "listo", strings: [...new Set(STR.concat(statics))] });
