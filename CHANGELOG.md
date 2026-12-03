@@ -1,5 +1,19 @@
 # Cambios
 
+## 11.0
+Interfaz completamente nueva, con animaciones:
+- **Diseño «cinético» en azul hielo sobre grafito:** la puntuación rueda como un cuentakilómetros, las secciones entran con movimiento y abajo corre una cinta con datos en vivo (procesador, gráfica, temperatura, RAM, pantalla).
+- **Toda la app pasada al diseño nuevo:** Inicio, ajustes, Modos, Benchmark, Rendimiento en vivo, Red, Periféricos, Salud del PC, Caché, Actualizaciones, Historial y Ajustes.
+- **Rendimiento en vivo con gráfica del último minuto** en cada dato y el ping a cada región de servidores.
+- **Benchmark más claro:** la gráfica de cada fotograma, la comparación en una tabla y el historial con botón para borrar.
+- **Asistente del perfil en pantalla grande,** con las opciones en tarjetas.
+- **Las preguntas salen dentro de la ventana,** sin cuadros de Windows.
+- Atajos: F5 vuelve a escanear y Esc cierra los avisos.
+
+Por dentro:
+- La ventana usa Microsoft Edge WebView2, que ya viene con Windows 11. Si falta (algún Windows 10), la app avisa y abre la descarga oficial.
+- Los componentes de WebView2 van en la carpeta lib del ZIP. Si actualizas desde la 10.0, se descargan solos una vez del paquete oficial de Microsoft, y solo se usan si su huella coincide exactamente.
+
 ## 10.0
 Diseño nuevo, «minimal negro»:
 - **Negro puro con un solo color de acento** (naranja por defecto; los demás temas siguen en Ajustes), letra grande y fina y menos cajas.
